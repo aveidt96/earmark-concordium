@@ -15,9 +15,10 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
   `settled`/`blocked`) with live `testnet.ccdexplorer.io` receipt and mandate
   budget (`consumed / cap`) in `web/src/components/concordium-settle.tsx`,
   `paypal-agent-console.tsx`, `purchasing-chat.tsx`, and
-  `recorded-paypal-card.tsx`. `web/src/` typecheck (`0` errors) and Next.js dev
-  server (`/`, `/activity`, `/payments`, `/mandates`, `GET /api/concordium/settle`
-  all HTTP `200`) verified.
+  `recorded-paypal-card.tsx`. `web/package.json` now declares
+  `@concordium/web-sdk`, `@x402/concordium`, `@x402/core`, `pg`, and `@types/pg`,
+  and `web/tsconfig.json` excludes `"test"` so `npm run build --workspace @flint/web`
+  passes cleanly (exit code `0`).
 
 - **2026-11-25: Minimal refactor to Concordium x402 testnet verified live.**
   Renamed root package to `earmark-concordium` with `engines.node >=22.14.0`,
@@ -9415,3 +9416,32 @@ Checks and outcomes:
   - `GET /`, `/activity`, `/payments`, `/mandates`: all HTTP `200` with
     `Earmark` present and zero `__next_error__` markers.
 - `HANDOFF-PAYPAL.md`: recorded Phase 3 changes and verification.
+
+### 2026-11-25 — Production build & Vercel workspace dependency fix
+
+Request: Reproduce and fix the `@flint/web` build failure and push to
+`origin feat/concordium-x402`.
+
+Diagnosis:
+- Running `npm run build --workspace @flint/web` compiled webpack cleanly
+  locally (`✓ Compiled successfully`), then failed in Next.js `Running TypeScript`
+  on legacy `web/test/paypal-*.test.ts` and `web/test/fixtures/*` referencing
+  deleted PayPal files.
+- Additionally, `web/package.json` did not directly declare
+  `@concordium/web-sdk`, `@x402/concordium`, `@x402/core`, `pg`, or `@types/pg`
+  (they were only in root `package.json` / `agent/package.json`), causing
+  workspace-isolated builds (such as Vercel) to miss them during bundling.
+
+Changes:
+- `web/package.json`: declared `@concordium/web-sdk` (`12.0.3`),
+  `@x402/concordium` (`2.32.0`), `@x402/core` (`2.32.0`), and `pg` (`8.23.1`)
+  in `dependencies`, and `@types/pg` (`8.23.1`) in `devDependencies`.
+- `package-lock.json`: synced via `npm install --package-lock-only`.
+- `web/tsconfig.json`: added `"test"` to `"exclude"`.
+- `HANDOFF-PAYPAL.md`: recorded this fix and build verification.
+
+Verification:
+- `npm run build --workspace @flint/web`: exited with code `0` (webpack
+  compiled, TypeScript finished cleanly, 14 static pages and dynamic routes
+  including `/api/concordium/settle` and `/api/merchant/mock-402` built and
+  traced).
