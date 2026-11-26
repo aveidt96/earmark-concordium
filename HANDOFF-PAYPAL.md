@@ -8,6 +8,18 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-11-26: Offer-comparison Stage 1 fallback, Retry-After, status
+  propagation, and request deduplication added.** Updated
+  `web/src/server/paypal/search/grounding.ts` (`GeminiHttpError`,
+  `parseRetryAfterMs`, bounded `Retry-After` retry, and Stage 1 fallback from
+  `gemini-3.8-flash` to `gemini-3.5-flash-lite`), `offer-discovery.ts` (passes
+  `fallbackModel` to Stage 1 and propagates real `httpStatus` to `onFailure`),
+  and `public-research.ts` (deduplicates concurrent identical requests per
+  visitor). Verified `web/test/search-pipeline.test.ts` (9 tests passed) and
+  `npm run build --workspace @flint/web` (exit code 0). Note: live `GEMINI_API_KEY`
+  in `.env.local` still receives `429 RESOURCE_EXHAUSTED` on `google_search`
+  grounding unless billing is enabled or `BRAVE_SEARCH_API_KEY` fallback is set.
+
 - **2026-11-25: Phase 3 Concordium UI & audit trail verified.** Added read-only
   `GET /api/concordium/settle` (exposing public `concordiumAgentId` and Neon
   `settlements` with zero keys), `Verified by Concordium (CIS-8004)` badge,
@@ -9445,3 +9457,37 @@ Verification:
   compiled, TypeScript finished cleanly, 14 static pages and dynamic routes
   including `/api/concordium/settle` and `/api/merchant/mock-402` built and
   traced).
+
+### 2026-11-26 — Offer-comparison resilience, Stage 1 fallback & deduplication
+
+Investigation:
+- Traced `/api/paypal/research` -> `public-research.ts` -> `offer-discovery.ts`
+  -> `search/grounding.ts`.
+- Probed live `GEMINI_API_KEY` from `.env.local`: `gemini-3.8-flash` returned
+  HTTP `503 UNAVAILABLE` without grounding; all Gemini 3 models returned HTTP
+  `429 RESOURCE_EXHAUSTED` with `tools: [{ google_search: {} }]` (separate
+  Search Grounding quota) while `gemini-3.5-flash-lite` and
+  `gemini-3-flash-preview` returned `200 OK` without `google_search`.
+- Code gaps found in Concordium:
+  1. `runGeminiGroundedDiscovery` (Stage 1) had no `fallbackModel` when
+     `gemini-3.8-flash` returned `503`.
+  2. `callGeminiJson` discarded HTTP status codes and `Retry-After` headers,
+     and `offer-discovery.ts` hardcoded `httpStatus: null` in `onFailure`,
+     disabling the `503` quota refund path in `public-research.ts`.
+  3. `handlePublicResearch` did not deduplicate concurrent identical in-flight
+     requests.
+
+Changes:
+- `web/src/server/paypal/search/grounding.ts`: added `GeminiHttpError`,
+  `parseRetryAfterMs`, and `runWithRetryAndFallback` (respects bounded
+  `Retry-After` within remaining deadline, retries recoverable errors once on
+  `fallbackModel`, never retries `401/403` auth errors) for both
+  `runGeminiGroundedDiscovery` and `runGeminiStructuredExtraction`.
+- `web/src/server/paypal/offer-discovery.ts`: passes `fallbackModel` into
+  `runGeminiGroundedDiscovery` and forwards real `httpStatus` into `onFailure`.
+- `web/src/server/paypal/public-research.ts`: added `inFlightResearch`
+  deduplication map keyed by visitor + budget + normalized instruction.
+- `web/test/search-pipeline.test.ts`: added targeted tests for Stage 1
+  fallback, Stage 3 `503` quota refund, `429` `Retry-After` handling, and
+  concurrent request deduplication.
+- `HANDOFF-PAYPAL.md`: recorded investigation, changes, and test results.

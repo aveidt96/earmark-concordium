@@ -7,6 +7,7 @@ import type {
 import { PaymentError } from "./domain";
 import {
   BRAVE_SEARCH_URL,
+  GeminiHttpError,
   runBraveFallbackSearch,
   runGeminiGroundedDiscovery,
   runGeminiStructuredExtraction,
@@ -120,6 +121,10 @@ function classifyFailure(
   return "rejected_or_internal";
 }
 
+function errorHttpStatus(error: unknown): number | null {
+  return error instanceof GeminiHttpError ? error.httpStatus : null;
+}
+
 function stageTimeoutMs(
   stage: keyof typeof STAGE_LIMITS,
   fallbackTimeout: number,
@@ -193,6 +198,7 @@ export async function discoverOffers(
         budgetMinor,
         apiKey: geminiKey,
         model,
+        fallbackModel: extractionModel !== model ? extractionModel : null,
         timeoutMs: limit,
         ...(fetcher ? { fetcher } : {}),
       });
@@ -207,7 +213,7 @@ export async function discoverOffers(
           classification: limit ? fallbackReason : "deadline_exhausted",
           elapsedMs: Math.round(performance.now() - t0),
           timeoutMs: limit,
-          httpStatus: null,
+          httpStatus: errorHttpStatus(error),
         });
         throw error;
       }
@@ -297,7 +303,7 @@ export async function discoverOffers(
           : "deadline_exhausted",
         elapsedMs: Math.round(performance.now() - analysisStart),
         timeoutMs: analysisLimit,
-        httpStatus: null,
+        httpStatus: errorHttpStatus(error),
       },
       partialContext,
     );
