@@ -8,6 +8,15 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-11-26: Offer cards updated to Concordium x402 settlement with
+  native `/api/merchant/mock-402` option.** Removed remaining PayPal acceptance
+  and manual external checkout labels from `web/src/components/offer-discovery.tsx`
+  and `purchasing-chat.tsx`, added `nativeX402Offer` backed by
+  `/api/merchant/mock-402` in `web/src/server/paypal/offer-discovery.ts` and
+  `web/src/lib/offer-discovery.ts`, and wired `ConcordiumSettleControl` (with
+  `Concordium x402 Ready` + CIS-8004 badges, inline status, explorer receipt,
+  and budget display) directly onto eligible matched offers.
+
 - **2026-11-26: Offer-comparison Stage 1 fallback, Retry-After, status
   propagation, and request deduplication added.** Updated
   `web/src/server/paypal/search/grounding.ts` (`GeminiHttpError`,
@@ -9491,3 +9500,32 @@ Changes:
   fallback, Stage 3 `503` quota refund, `429` `Retry-After` handling, and
   concurrent request deduplication.
 - `HANDOFF-PAYPAL.md`: recorded investigation, changes, and test results.
+
+### 2026-11-26 — Concordium x402 offer cards & native HTTP 402 discovery option
+
+Request: Remove remaining PayPal acceptance and manual checkout labels from offer
+cards, wire Concordium x402 settlement directly from eligible matched offers,
+and include a native `/api/merchant/mock-402` option in offer discovery without
+fabricating x402 support on third-party sites.
+
+Changes:
+- `web/src/lib/offer-discovery.ts`: added `ConcordiumX402OfferEndpoint` type,
+  optional `concordiumX402` on `DiscoveredOffer`, and optional `nativeX402Offer`
+  on `OfferDiscoveryResult`.
+- `web/src/server/paypal/offer-discovery.ts`: added
+  `buildNativeConcordiumX402Offer` returning an x402-ready merchant offer backed
+  by `/api/merchant/mock-402` (`1000` microCCD), leaving external `offers`
+  strictly without fabricated x402 flags.
+- `web/src/app/api/concordium/settle/route.ts`: typed `config: ConcordiumConfig`
+  to resolve Biome `noImplicitAnyLet` lint error.
+- `web/src/components/concordium-settle.tsx`: added `amountMinor` and `capMinor`
+  props to `ConcordiumSettleControl`.
+- `web/src/components/offer-discovery.tsx`: removed PayPal acceptance text and
+  manual checkout review UI; rendered `Concordium x402 Ready` + `CIS-8004`
+  badges and `ConcordiumSettleControl` on eligible x402 offers, while keeping
+  external merchants clearly labeled as research-only.
+- `web/src/components/purchasing-chat.tsx`: updated discovery examples/placeholders
+  and passed `onSettled` to `OfferDiscovery`.
+- `web/test/search-pipeline.test.ts`: verified `nativeX402Offer` and confirmed
+  external `offers` leave `concordiumX402` undefined.
+- `HANDOFF-PAYPAL.md`: recorded these changes.

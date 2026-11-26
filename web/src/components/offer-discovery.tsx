@@ -1,15 +1,18 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   formatResearchBudget,
   conciseResearchDescription,
   safeExternalOfferUrl,
-  safePlanCheckoutUrl,
   type IncompleteComparison,
-  type ManualCheckoutDecision,
   type OfferDiscoveryResult,
 } from "../lib/offer-discovery";
-import { Badge, Button } from "./glass";
+import { Badge } from "./glass";
+import {
+  ConcordiumSettleControl,
+  fetchConcordiumAudit,
+  shortConcordium,
+} from "./concordium-settle";
 import { isRelevantPurchasingSource } from "../lib/research-relevance";
 
 const reasonLabels: Record<string, string> = {
@@ -25,8 +28,6 @@ const reasonLabels: Record<string, string> = {
   BILLING_PERIOD_MISMATCH: "Different billing period from the request",
   DELIVERY_SLA_UNKNOWN: "Requested delivery timing lacks evidence",
   OBJECTIVE_MISMATCH: "Exceeds requested delivery time",
-  PAYPAL_NOT_LISTED: "The merchant’s accepted-method list omits PayPal",
-  PAYPAL_ACCEPTANCE_UNVERIFIED: "PayPal acceptance is unverified",
 };
 
 const billingModelLabels = {
@@ -133,11 +134,8 @@ export function IncompleteOfferComparison({
               unverified.
             </li>
             <li>
-              PayPal acceptance has not been verified for these merchants.
-            </li>
-            <li>
-              No merchant is approved and automated payment execution is
-              disabled.
+              External merchants are research-only until an x402 endpoint is
+              available.
             </li>
           </ul>
         </section>
@@ -149,39 +147,25 @@ export function IncompleteOfferComparison({
 export function OfferDiscovery({
   result,
   researchBudgetMinor = null,
-  assistedCheckout = false,
-  initialSelectedOfferId = null,
-  initialDecisions,
+  onSettled,
 }: {
   result: OfferDiscoveryResult;
   researchBudgetMinor?: number | null;
-  assistedCheckout?: boolean;
-  initialSelectedOfferId?: string | null;
-  initialDecisions?: Record<string, ManualCheckoutDecision>;
+  onSettled?: () => void;
 }) {
-  const resultKey = `${result.retrievedAt}:${result.instruction}`;
-  const [selection, setSelection] = useState<{
-    key: string;
-    offerId: string | null;
-  } | null>(() =>
-    initialSelectedOfferId
-      ? { key: resultKey, offerId: initialSelectedOfferId }
-      : null,
-  );
-  const [decisions, setDecisions] = useState<
-    Record<string, ManualCheckoutDecision>
-  >(() => {
-    if (!initialDecisions) return {};
-    return Object.fromEntries(
-      Object.entries(initialDecisions).map(([offerId, decision]) => [
-        `${resultKey}:${offerId}`,
-        decision,
-      ]),
-    );
-  });
+  const [concordiumAgentId, setConcordiumAgentId] = useState("");
+  useEffect(() => {
+    void fetchConcordiumAudit().then((snapshot) => {
+      if (snapshot?.concordiumAgentId) {
+        setConcordiumAgentId(snapshot.concordiumAgentId);
+      }
+    });
+  }, []);
 
-  const selectedOfferId =
-    selection?.key === resultKey ? selection.offerId : null;
+  const displayedOffers = [
+    ...(result.nativeX402Offer ? [result.nativeX402Offer] : []),
+    ...result.offers,
+  ];
   const offerDomains = new Set(
     result.offers.flatMap((offer) => {
       const urls = [
@@ -222,21 +206,6 @@ export function OfferDiscovery({
     },
   );
 
-  function toggleOffer(offerId: string) {
-    setSelection((current) =>
-      current?.key === resultKey && current.offerId === offerId
-        ? { key: resultKey, offerId: null }
-        : { key: resultKey, offerId },
-    );
-  }
-
-  function recordDecision(offerId: string, decision: ManualCheckoutDecision) {
-    setDecisions((current) => ({
-      ...current,
-      [`${resultKey}:${offerId}`]: decision,
-    }));
-  }
-
   return (
     <section className="offer-research" aria-label="Online offer research">
       <header className="offer-research-meta">
@@ -246,7 +215,8 @@ export function OfferDiscovery({
             : "Earmark AI · online research"}
         </strong>
         <p className="micro">
-          Earmark cannot currently execute payments for discovered merchants.
+          Concordium x402 endpoints settle directly on Testnet; external
+          merchant sites are research-only.
         </p>
         {researchBudgetMinor !== null && (
           <p className="offer-research-budget">
@@ -318,12 +288,7 @@ export function OfferDiscovery({
                   </p>
                   <p className="offer-research-payment">
                     Price: {priceLabel} · Billing model:{" "}
-                    {billingLabel ?? "Unknown"} · PayPal:{" "}
-                    {provider.paypal === "claimed"
-                      ? "claimed in merchant docs (checkout unverified)"
-                      : provider.paypal === "not-listed"
-                        ? "not listed in accepted methods"
-                        : "unknown"}
+                    {billingLabel ?? "Unknown"}
                   </p>
                   {provider.verificationSources?.map((url) => {
                     const safe = safeExternalOfferUrl(url);
@@ -373,8 +338,7 @@ export function OfferDiscovery({
                   Price: Unknown · Billing model:{" "}
                   {provider.billingModel === "unknown"
                     ? "Unknown"
-                    : billingModelLabels[provider.billingModel]}{" "}
-                  · PayPal: Unknown
+                    : billingModelLabels[provider.billingModel]}
                 </p>
                 <p>Research link only (not a checkout destination)</p>
               </li>
@@ -386,7 +350,7 @@ export function OfferDiscovery({
         className="offer-research-list"
         aria-label="Discovered offer comparison"
       >
-        {result.offers.map((offer, index) => {
+        {displayedOffers.map((offer, index) => {
           const citedUrls = offer.sources.flatMap((source) => {
             if (!source.cited) return [];
             const safe = safeExternalOfferUrl(source.url);
@@ -395,23 +359,7 @@ export function OfferDiscovery({
           const safePricingUrl = offer.pricing.sourceUrl
             ? safeExternalOfferUrl(offer.pricing.sourceUrl)
             : null;
-          const safePaypalUrl = offer.paypalSourceUrl
-            ? safeExternalOfferUrl(offer.paypalSourceUrl)
-            : null;
-          const verifiedPaypalUrl =
-            safePaypalUrl && citedUrls.includes(safePaypalUrl)
-              ? safePaypalUrl
-              : null;
           const planUrl = safeExternalOfferUrl(offer.officialMerchantUrl ?? "");
-          const checkoutUrl = safePlanCheckoutUrl(
-            offer.officialCheckoutUrl ?? "",
-            offer.service,
-          );
-          const verifiedCheckoutUrl =
-            checkoutUrl && citedUrls.includes(checkoutUrl) ? checkoutUrl : null;
-          const merchantUrl =
-            verifiedCheckoutUrl ??
-            (planUrl && citedUrls.includes(planUrl) ? planUrl : null);
           const featureClaims =
             offer.features?.filter(({ sourceUrl }) =>
               citedUrls.includes(sourceUrl),
@@ -436,21 +384,23 @@ export function OfferDiscovery({
           const researchReasons = offer.policy.reasons.flatMap((reason) => {
             if (reason === "BILLING_TERMS_UNKNOWN" && billingEvidence)
               return [];
-            if (reason === "PAYPAL_ACCEPTANCE_UNVERIFIED") return [];
+            if (
+              reason === "PAYPAL_ACCEPTANCE_UNVERIFIED" ||
+              reason === "PAYPAL_NOT_LISTED"
+            )
+              return [];
             return Object.hasOwn(reasonLabels, reason)
               ? [reasonLabels[reason]]
               : [];
           });
-          const isSelected = assistedCheckout && selectedOfferId === offer.id;
-          const decision = assistedCheckout
-            ? decisions[`${resultKey}:${offer.id}`]
-            : undefined;
+          const x402Ready =
+            offer.concordiumX402?.enabled === true &&
+            offer.reviewFit === "matches";
           const listedPrice =
             offer.pricing.status === "source-matched" &&
-            safePricingUrl &&
-            citedUrls.includes(safePricingUrl) &&
             offer.priceMinor !== null &&
-            offer.currency
+            offer.currency &&
+            (x402Ready || (safePricingUrl && citedUrls.includes(safePricingUrl)))
               ? `${(Number(offer.priceMinor) / 100).toFixed(2)} ${offer.currency}`
               : null;
           const unitPricingSummary = pricingDetails?.unitPrices.length
@@ -469,22 +419,39 @@ export function OfferDiscovery({
                   <h4>{offer.provider}</h4>
                   <p>{offer.service}</p>
                 </div>
-                <Badge
-                  tone={
-                    offer.reviewFit === "does-not-match" ? "warning" : "info"
-                  }
-                >
-                  {suitability[offer.reviewFit]}
-                </Badge>
+                <div className="norway-card-heading">
+                  {x402Ready ? (
+                    <>
+                      <Badge tone="success">Concordium x402 Ready</Badge>
+                      {concordiumAgentId && (
+                        <Badge tone="info">
+                          CIS-8004 · {shortConcordium(concordiumAgentId, 8, 6)}
+                        </Badge>
+                      )}
+                    </>
+                  ) : (
+                    <Badge
+                      tone={
+                        offer.reviewFit === "does-not-match"
+                          ? "warning"
+                          : "info"
+                      }
+                    >
+                      {suitability[offer.reviewFit]}
+                    </Badge>
+                  )}
+                </div>
               </div>
               {offer.providerVerification === "unverified" && (
                 <p>Provider identity unverified · source claims only</p>
               )}
-              {result.reviewRecommendation === index && (
-                <p className="offer-research-recommendation">
-                  Recommended for review
-                </p>
-              )}
+              {!x402Ready &&
+                result.reviewRecommendation ===
+                  (result.nativeX402Offer ? index - 1 : index) && (
+                  <p className="offer-research-recommendation">
+                    Recommended for review
+                  </p>
+                )}
               <div className="offer-research-terms">
                 {pricingDetails ? (
                   <>
@@ -597,35 +564,13 @@ export function OfferDiscovery({
                   ? "unknown"
                   : `${offer.slaMinutes} minutes (claimed)`}
               </p>
-              <p>
-                PayPal acceptance: {offer.paypal} (
-                {offer.paypal === "claimed"
-                  ? "stated in a retrieved merchant-source snippet"
-                  : offer.paypal === "not-listed"
-                    ? "omitted from the merchant’s accepted-method list"
-                    : "insufficient evidence"}
-                )
-                {offer.paypalEvidence
-                  ? ` · ${conciseResearchDescription(offer.paypalEvidence)}`
-                  : ""}
-                {verifiedPaypalUrl ? (
-                  <>
-                    {" "}
-                    · Payment evidence:{" "}
-                    <a
-                      href={verifiedPaypalUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      referrerPolicy="no-referrer"
-                    >
-                      {new URL(verifiedPaypalUrl).hostname}
-                    </a>
-                  </>
-                ) : null}
-                {offer.paypal === "claimed" &&
-                  ". Checkout support has not been independently verified."}
-              </p>
-              {citedUrls.length > 0 ? (
+              {offer.concordiumX402 ? (
+                <p>
+                  x402 endpoint: <code>{offer.concordiumX402.endpoint}</code> ·{" "}
+                  {offer.concordiumX402.amountMicroCcd} microCCD (
+                  {offer.concordiumX402.asset} · sponsored gas)
+                </p>
+              ) : citedUrls.length > 0 ? (
                 <details className="offer-research-sources">
                   <summary className="offer-research-source-toggle">
                     Sources ({citedUrls.length})
@@ -641,16 +586,12 @@ export function OfferDiscovery({
                         >
                           {sourceUrl === safePricingUrl
                             ? "Pricing evidence"
-                            : sourceUrl === verifiedPaypalUrl
-                              ? "Payment evidence"
-                              : sourceUrl === verifiedCheckoutUrl
-                                ? "Checkout page evidence"
-                                : sourceUrl === billingEvidence?.sourceUrl ||
-                                    featureClaims.some(
-                                      (claim) => claim.sourceUrl === sourceUrl,
-                                    )
-                                  ? "Plan details evidence"
-                                  : `Source ${sourceIndex + 1}`}{" "}
+                            : sourceUrl === billingEvidence?.sourceUrl ||
+                                featureClaims.some(
+                                  (claim) => claim.sourceUrl === sourceUrl,
+                                )
+                              ? "Plan details evidence"
+                              : `Source ${sourceIndex + 1}`}{" "}
                           · {new URL(sourceUrl).hostname}
                         </a>
                       </li>
@@ -665,124 +606,16 @@ export function OfferDiscovery({
                   {researchReasons.join(" · ")}
                 </p>
               )}
-              {assistedCheckout && (
-                <>
-                  <div className="norway-assisted-bar">
-                    {decision === "approved-manual" ? (
-                      <Badge tone="info">
-                        Manual checkout intent · not paid
-                      </Badge>
-                    ) : decision === "rejected" ? (
-                      <Badge>Rejected · no action</Badge>
-                    ) : (
-                      <span>Manual external checkout review available</span>
-                    )}
-                    <Button
-                      variant={isSelected ? "soft" : "primary"}
-                      aria-expanded={isSelected}
-                      onClick={() => toggleOffer(offer.id)}
-                    >
-                      {isSelected
-                        ? "Hide manual checkout review"
-                        : "Review for manual checkout"}
-                    </Button>
-                  </div>
-                  {isSelected && (
-                    <section
-                      className="norway-assisted-checkout"
-                      aria-label={`Assisted manual checkout for ${offer.provider} ${offer.service}`}
-                    >
-                      <div className="norway-card-heading">
-                        <strong>
-                          Assisted manual checkout · {offer.provider}
-                        </strong>
-                      </div>
-                      <p>
-                        {offer.service} ·{" "}
-                        {pricingDetails ? (
-                          <>
-                            Unit pricing: {unitPricingSummary ?? "Unknown"} ·{" "}
-                            Billing model: {billingModelLabel}.
-                          </>
-                        ) : (
-                          <>
-                            Listed price: {listedPrice ?? "Unknown"} · Billing
-                            period: {billingPeriod}.
-                          </>
-                        )}
-                      </p>
-                      <p>
-                        {suitability[offer.reviewFit]}
-                        {researchReasons.length
-                          ? ` · ${researchReasons.join(" · ")}`
-                          : ""}
-                        .
-                      </p>
-                      <p>
-                        Verify the price, taxes, availability and payment
-                        methods on the merchant site. Never enter merchant
-                        passwords or payment details in Earmark.
-                      </p>
-                      {merchantUrl ? (
-                        <p>
-                          <a
-                            href={merchantUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            referrerPolicy="no-referrer"
-                          >
-                            {verifiedCheckoutUrl
-                              ? "Continue to merchant checkout"
-                              : pricingDetails
-                                ? "View official pricing docs (research only)"
-                                : "View plan on merchant site"}
-                          </a>
-                        </p>
-                      ) : (
-                        <p role="alert">
-                          No verified merchant plan or checkout link was found.
-                        </p>
-                      )}
-                      <p>
-                        Return here to record your manual checkout intent.
-                        Approval stays in this session and authorizes no
-                        payment.
-                      </p>
-                      <div className="norway-assisted-actions">
-                        <Button
-                          variant="primary"
-                          disabled={!merchantUrl}
-                          aria-pressed={decision === "approved-manual"}
-                          onClick={() =>
-                            recordDecision(offer.id, "approved-manual")
-                          }
-                        >
-                          Approve for manual checkout
-                        </Button>
-                        <Button
-                          variant="soft"
-                          aria-pressed={decision === "rejected"}
-                          onClick={() => recordDecision(offer.id, "rejected")}
-                        >
-                          Reject
-                        </Button>
-                      </div>
-                      {decision === "approved-manual" && merchantUrl && (
-                        <div className="norway-assisted-status" role="status">
-                          <p>
-                            Manual checkout intent recorded for this session.
-                            Any purchase must be completed on the merchant site.
-                          </p>
-                        </div>
-                      )}
-                      {decision === "rejected" && (
-                        <div className="norway-assisted-status" role="status">
-                          <p>Rejected for manual checkout.</p>
-                        </div>
-                      )}
-                    </section>
-                  )}
-                </>
+              {x402Ready && offer.concordiumX402 ? (
+                <ConcordiumSettleControl
+                  amountMinor={offer.concordiumX402.amountMicroCcd}
+                  {...(onSettled ? { onSettled } : {})}
+                />
+              ) : (
+                <p className="micro">
+                  External merchant · research only (no Concordium x402
+                  endpoint).
+                </p>
               )}
             </li>
           );

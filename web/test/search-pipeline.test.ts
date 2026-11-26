@@ -288,6 +288,18 @@ describe("gemini-fix hybrid search pipeline", () => {
     expect(result.ownerAuthorized).toBe(false);
     expect(result.persisted).toBe(false);
     expect(result.fundsReserved).toBe(false);
+    expect(result.nativeX402Offer).toMatchObject({
+      provider: "Earmark Concordium x402 Merchant",
+      reviewFit: "matches",
+      concordiumX402: {
+        enabled: true,
+        endpoint: "/api/merchant/mock-402",
+        amountMicroCcd: "1000",
+        asset: "CCD",
+      },
+    });
+    expect(result.offers[0]?.concordiumX402).toBeUndefined();
+    expect(result.offers[1]?.concordiumX402).toBeUndefined();
   });
 
   it("falls back automatically to Brave Search when Gemini google_search is unavailable", async () => {

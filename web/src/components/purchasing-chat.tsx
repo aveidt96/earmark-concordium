@@ -105,9 +105,9 @@ const publicResearchErrors: Record<string, string> = {
 
 const syntheticExample = "Find weather data under $5 with a 15 minute SLA.";
 const researchExample =
-  "Find weather API plans costing less than $10 USD per month. Compare their prices, billing periods and features, and identify evidence of PayPal acceptance where available.";
+  "Find weather API plans costing less than $10 USD per month. Compare their prices, billing periods and features, and include Concordium x402 settlement options.";
 const publicResearchExample =
-  "Compare weather API plans within my research budget. Check prices, billing periods, and PayPal acceptance.";
+  "Compare weather API plans within my research budget. Check prices, billing periods, and Concordium x402 settlement options.";
 
 export function PurchasingChat({
   onEvaluation,
@@ -524,9 +524,7 @@ export function PurchasingChat({
           <OfferDiscovery
             result={discovery}
             researchBudgetMinor={submittedBudget}
-            assistedCheckout={
-              publicResearch || (!judgeSandbox && Boolean(csrf))
-            }
+            {...(onSettled ? { onSettled } : {})}
           />
         )}
         {result && (
@@ -658,9 +656,9 @@ export function PurchasingChat({
           onChange={(event) => setInstruction(event.target.value)}
           placeholder={
             publicResearch
-              ? "Compare weather API plans and check PayPal support…"
+              ? "Compare weather API plans within your budget…"
               : researching
-                ? "Find weather API plans under $10 per month and check PayPal support…"
+                ? "Find weather API plans under $10 per month…"
                 : "Compare approved synthetic weather-data offers within my budget…"
           }
         />

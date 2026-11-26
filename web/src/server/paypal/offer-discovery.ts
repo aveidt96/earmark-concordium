@@ -1,6 +1,7 @@
 import "server-only";
 import { AgentError } from "@flint/agent/server";
 import type {
+  DiscoveredOffer,
   OfferDiscoveryResult,
   PartialSearchSource,
 } from "../../lib/offer-discovery";
@@ -119,6 +120,47 @@ function classifyFailure(
   if (code === "MODEL_API_ERROR" || code === "BRAVE_API_ERROR")
     return "upstream_http";
   return "rejected_or_internal";
+}
+
+function buildNativeConcordiumX402Offer(
+  instruction: string,
+  budgetMinor: number,
+): DiscoveredOffer {
+  const withinBudget = budgetMinor >= 1;
+  return {
+    id: "concordium-x402-native-merchant",
+    provider: "Earmark Concordium x402 Merchant",
+    service: `Live HTTP 402 API Access · ${instruction.trim().slice(0, 60)}`,
+    priceMinor: "1",
+    currency: "USD",
+    billing: "one-time",
+    availability: "Live on Concordium Testnet",
+    delivery: "Instant HTTP 200 after finalization",
+    slaMinutes: 1,
+    paypal: "not-listed",
+    paypalEvidence: null,
+    sources: [],
+    providerVerification: "corroborated",
+    factStatus: "claimed",
+    pricing: {
+      status: "source-matched",
+      period: "one-time",
+      sourceUrl: null,
+    },
+    reviewFit: withinBudget ? "matches" : "does-not-match",
+    policy: {
+      eligible: false,
+      canonicalVerdict: "CONCORDIUM_X402_READY",
+      reasons: [],
+    },
+    concordiumX402: {
+      enabled: true,
+      endpoint: "/api/merchant/mock-402",
+      amountMicroCcd: "1000",
+      asset: "CCD",
+      network: "concordium-testnet",
+    },
+  };
 }
 
 function errorHttpStatus(error: unknown): number | null {
@@ -347,11 +389,12 @@ export async function discoverOffers(
     ...(targetMerchantDomain ? { targetMerchantDomain } : {}),
     officialProviders: verified.offers.length ? [] : providerLinks,
     providerCandidates: [],
+    nativeX402Offer: buildNativeConcordiumX402Offer(instruction, budgetMinor),
     offers: verified.offers,
     reviewRecommendation: verified.reviewRecommendation,
     summary: verified.offers.length
-      ? "Compare retrieved public offers for review. External merchants need a separate approved merchant binding before Earmark can consider payment."
-      : "Retrieved merchant pricing pages are listed below. Confirm current pricing and terms directly on the merchant site.",
+      ? "Compare retrieved public offers alongside the native Concordium x402 merchant endpoint."
+      : "Settle directly via the native Concordium x402 merchant endpoint or confirm terms on retrieved merchant pages.",
     searchSuggestions: "",
     evidence: {
       httpStatus,

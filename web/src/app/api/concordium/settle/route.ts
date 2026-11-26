@@ -12,6 +12,7 @@ import {
   getConcordiumConfig,
   getDatabaseUrl,
   getPublicConcordiumAgentInfo,
+  type ConcordiumConfig,
 } from "../../../../lib/concordium";
 import {
   PaymentError,
@@ -48,7 +49,7 @@ export async function POST(request: Request) {
       );
     }
 
-    let config;
+    let config: ConcordiumConfig;
     try {
       config = getConcordiumConfig();
     } catch (configErr) {

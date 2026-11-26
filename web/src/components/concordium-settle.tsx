@@ -68,8 +68,12 @@ export function ConcordiumReceiptSummary({
 }
 
 export function ConcordiumSettleControl({
+  amountMinor = "1000",
+  capMinor = "1000000",
   onSettled,
 }: {
+  amountMinor?: string;
+  capMinor?: string;
   onSettled?: () => void;
 }) {
   const [phase, setPhase] = useState<
@@ -90,7 +94,7 @@ export function ConcordiumSettleControl({
       const res = await fetch("/api/concordium/settle", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({ amountMinor, capMinor }),
       });
       const body = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
