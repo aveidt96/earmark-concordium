@@ -8,6 +8,15 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-11-27: Dual Concordium balance readout & optional Browser Wallet top-up
+  added.** Added `GET /api/concordium/balance` (fetching live Testnet microCCD
+  balances via `@concordium/web-sdk` / `@x402/concordium` plus active mandate
+  spend from Neon), client-only `web/src/lib/concordium-wallet.ts`
+  (`@concordium/browser-wallet-api-helpers`), and header UI in
+  `paypal-agent-console.tsx` displaying live `Earmark Balance`, `Mandate Spend`,
+  `Verified by Concordium (CIS-8004)`, and an optional `Connect Wallet (Optional)`
+  / `Main Wallet Balance` + `Top Up (+0.01 CCD)` flow.
+
 - **2026-11-26: Offer cards updated to Concordium x402 settlement with
   native `/api/merchant/mock-402` option.** Removed remaining PayPal acceptance
   and manual external checkout labels from `web/src/components/offer-discovery.tsx`
@@ -9528,4 +9537,28 @@ Changes:
   and passed `onSettled` to `OfferDiscovery`.
 - `web/test/search-pipeline.test.ts`: verified `nativeX402Offer` and confirmed
   external `offers` leave `concordiumX402` undefined.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+### 2026-11-27 — Dual balance readout & optional Concordium Browser Wallet top-up
+
+Request: Add a two-tier balance readout (Main Wallet Balance + Earmark Agent
+Balance) and optional Concordium Browser Wallet top-up flow to the header UI
+while keeping the pre-funded Testnet agent active by default.
+
+Changes:
+- `web/package.json` & `package-lock.json`: installed
+  `@concordium/browser-wallet-api-helpers` (`3.3.0`) in `@flint/web`.
+- `web/src/lib/concordium.ts`: extended `getPublicConcordiumAgentInfo()` with
+  `agentAddress` and added `getConcordiumAccountBalanceMicroCcd(address)`.
+- `web/src/app/api/concordium/balance/route.ts`: added `GET /api/concordium/balance`
+  (optional `?address=` validated with `CONCORDIUM_ADDRESS_REGEX`), returning
+  live Testnet microCCD balances, `concordiumAgentId`, `agentAddress`, and
+  latest mandate `consumedMinor` / `capMinor` from Neon PostgreSQL.
+- `web/src/lib/concordium-wallet.ts`: added SSR-safe client helper wrapping
+  `detectConcordiumProvider`, `getMostRecentlySelectedAccount`, `connect`, and
+  `topUpEarmark` (`AccountTransactionType.Transfer`).
+- `web/src/components/paypal-agent-console.tsx`: added live `Earmark Balance`,
+  `Mandate Spend`, and optional `Connect Wallet (Optional)` / `Main Wallet Balance`
+  + `Top Up (+0.01 CCD)` controls in the header, refreshing automatically after
+  x402 settlements.
 - `HANDOFF-PAYPAL.md`: recorded these changes.

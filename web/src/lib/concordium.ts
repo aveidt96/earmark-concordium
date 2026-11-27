@@ -150,18 +150,34 @@ export function buildConcordiumTxUrl(txHash: string): string {
 
 export function getPublicConcordiumAgentInfo(): {
   concordiumAgentId: string;
+  agentAddress: string;
   explorerBase: string;
 } {
   ensureEnvLoaded();
+  const agentAddress = process.env.CONCORDIUM_AGENT_ADDRESS?.trim() || "";
   const concordiumAgentId =
-    process.env.CONCORDIUM_AGENT_ID?.trim() ||
-    process.env.CONCORDIUM_AGENT_ADDRESS?.trim() ||
-    "";
+    process.env.CONCORDIUM_AGENT_ID?.trim() || agentAddress;
   const explorerBase = (
     process.env.CONCORDIUM_EXPLORER_BASE?.trim() ||
     "https://testnet.ccdexplorer.io"
   ).replace(/\/+$/, "");
-  return { concordiumAgentId, explorerBase };
+  return { concordiumAgentId, agentAddress, explorerBase };
+}
+
+export async function getConcordiumAccountBalanceMicroCcd(
+  address: string,
+): Promise<string> {
+  const merchantConfig = getConcordiumMerchantConfig();
+  const [host, port] = parseGrpcUrl(
+    getConcordiumGrpcUrl(CONCORDIUM_TESTNET_CAIP2),
+  );
+  const signer = toConcordiumFacilitatorSigner(
+    merchantConfig.sponsorAddress,
+    merchantConfig.sponsorPrivateKey,
+    { host, port, useTls: true, network: CONCORDIUM_TESTNET_CAIP2 },
+  );
+  const info = await signer.getAccountInfo(address);
+  return info.accountAmount?.microCcdAmount?.toString?.() ?? "0";
 }
 
 export function createConcordiumClientScheme(

@@ -10,6 +10,14 @@ import {
   type ConcordiumAuditSnapshot,
 } from "./concordium-settle";
 import {
+  connectConcordiumWallet,
+  detectConnectedConcordiumAccount,
+  fetchConcordiumBalance,
+  formatCcdFromMicro,
+  topUpEarmark,
+  type ConcordiumBalanceSnapshot,
+} from "../lib/concordium-wallet";
+import {
   PAYPAL_CORE_DEMO_SCENARIOS,
   PAYPAL_EXTRA_POLICY_SCENARIOS,
   PUBLIC_DEMO_ONLY,
@@ -43,14 +51,87 @@ function PurchasingConversation({
     null,
   );
   const [audit, setAudit] = useState<ConcordiumAuditSnapshot | null>(null);
+  const [balance, setBalance] = useState<ConcordiumBalanceSnapshot | null>(null);
+  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const [walletNote, setWalletNote] = useState("");
+  const [walletBusy, setWalletBusy] = useState(false);
+
+  const refreshBalance = useCallback((address?: string | null) => {
+    void fetchConcordiumBalance(address).then((snap) => {
+      if (snap) setBalance(snap);
+    });
+  }, []);
+
   const refreshAudit = useCallback(() => {
     void fetchConcordiumAudit().then((snapshot) => {
       if (snapshot) setAudit(snapshot);
     });
-  }, []);
+    refreshBalance(walletAddress);
+  }, [refreshBalance, walletAddress]);
+
   useEffect(() => {
-    refreshAudit();
-  }, [refreshAudit]);
+    void detectConnectedConcordiumAccount().then((acct) => {
+      if (acct) {
+        setWalletAddress(acct);
+        refreshBalance(acct);
+      } else {
+        refreshBalance(null);
+      }
+    });
+  }, [refreshBalance]);
+
+  useEffect(() => {
+    void fetchConcordiumAudit().then((snapshot) => {
+      if (snapshot) setAudit(snapshot);
+    });
+  }, []);
+
+  async function handleConnectWallet() {
+    setWalletBusy(true);
+    setWalletNote("");
+    try {
+      const res = await connectConcordiumWallet();
+      if (!res.installed) {
+        setWalletNote(
+          "No Concordium wallet detected — using pre-funded Testnet agent.",
+        );
+        return;
+      }
+      if (!res.account) {
+        setWalletNote("Wallet connection declined — using pre-funded agent.");
+        return;
+      }
+      setWalletAddress(res.account);
+      refreshBalance(res.account);
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  async function handleTopUp() {
+    if (!walletAddress || !balance?.agentAddress) return;
+    setWalletBusy(true);
+    setWalletNote("Sending +0.01 CCD top-up…");
+    try {
+      const txHash = await topUpEarmark(
+        walletAddress,
+        balance.agentAddress,
+        10_000n,
+      );
+      setWalletNote(`Top-up submitted: ${shortConcordium(txHash)}`);
+      refreshBalance(walletAddress);
+    } catch {
+      setWalletNote("Top-up cancelled or failed.");
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  const agentIdDisplay =
+    balance?.concordiumAgentId || audit?.concordiumAgentId || "";
+  const mandateConsumed = balance?.mandate.consumedMinor ?? "0";
+  const mandateCap = balance?.mandate.capMinor ?? "1000000";
+
   const current = chatMode ? chatResult : loading ? null : result;
   const allowed = current?.authorizationDecision.allowed === true;
   const judgeSandbox = PUBLIC_DEMO_ONLY && chatMode && !publicResearch;
@@ -72,10 +153,49 @@ function PurchasingConversation({
             </p>
           </div>
           <Badge tone="success">
-            {audit?.concordiumAgentId
-              ? `Verified by Concordium (CIS-8004) · ${shortConcordium(audit.concordiumAgentId, 10, 6)}`
+            {agentIdDisplay
+              ? `Verified by Concordium (CIS-8004) · ${shortConcordium(agentIdDisplay, 10, 6)}`
               : "Verified by Concordium (CIS-8004)"}
           </Badge>
+          <div className="norway-card-heading" style={{ gap: "10px", flexWrap: "wrap" }}>
+            <Badge tone="info">
+              Earmark Balance:{" "}
+              {formatCcdFromMicro(balance?.agentBalanceMicroCcd)}
+              {balance?.agentBalanceMicroCcd
+                ? ` (${balance.agentBalanceMicroCcd} microCCD)`
+                : ""}
+            </Badge>
+            <Badge>
+              Mandate Spend: {mandateConsumed} / {mandateCap} microCCD
+            </Badge>
+            {walletAddress ? (
+              <>
+                <Badge tone="info">
+                  Main Wallet Balance:{" "}
+                  {formatCcdFromMicro(balance?.userBalanceMicroCcd)} (
+                  {shortConcordium(walletAddress, 6, 4)})
+                </Badge>
+                <Button
+                  type="button"
+                  variant="soft"
+                  disabled={walletBusy || !balance?.agentAddress}
+                  onClick={() => void handleTopUp()}
+                >
+                  Top Up (+0.01 CCD)
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                variant="soft"
+                disabled={walletBusy}
+                onClick={() => void handleConnectWallet()}
+              >
+                Connect Wallet (Optional)
+              </Button>
+            )}
+          </div>
+          {walletNote && <p className="micro">{walletNote}</p>}
         </header>
         <section
           className="norway-budget"
