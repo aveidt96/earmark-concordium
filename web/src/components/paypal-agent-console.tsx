@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { PurchasingChat } from "./purchasing-chat";
 import { Badge, Button, Icon } from "./glass";
 import {
@@ -55,6 +55,9 @@ function PurchasingConversation({
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [walletNote, setWalletNote] = useState("");
   const [walletBusy, setWalletBusy] = useState(false);
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [walletExtensionMissing, setWalletExtensionMissing] = useState(false);
+  const walletMenuRef = useRef<HTMLDivElement | null>(null);
 
   const refreshBalance = useCallback((address?: string | null) => {
     void fetchConcordiumBalance(address).then((snap) => {
@@ -86,26 +89,52 @@ function PurchasingConversation({
     });
   }, []);
 
+  useEffect(() => {
+    if (!walletOpen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setWalletOpen(false);
+    }
+    function handleMouseDown(event: MouseEvent) {
+      if (!walletMenuRef.current?.contains(event.target as Node)) {
+        setWalletOpen(false);
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handleMouseDown);
+    };
+  }, [walletOpen]);
+
   async function handleConnectWallet() {
     setWalletBusy(true);
     setWalletNote("");
     try {
       const res = await connectConcordiumWallet();
       if (!res.installed) {
-        setWalletNote(
-          "No Concordium wallet detected — using pre-funded Testnet agent.",
-        );
+        setWalletExtensionMissing(true);
+        setWalletNote("");
         return;
       }
       if (!res.account) {
-        setWalletNote("Wallet connection declined — using pre-funded agent.");
+        setWalletExtensionMissing(false);
+        setWalletNote("Wallet connection declined.");
         return;
       }
+      setWalletExtensionMissing(false);
       setWalletAddress(res.account);
       refreshBalance(res.account);
     } finally {
       setWalletBusy(false);
     }
+  }
+
+  function handleDisconnectWallet() {
+    setWalletAddress(null);
+    setWalletNote("");
+    setWalletExtensionMissing(false);
+    refreshBalance(null);
   }
 
   async function handleTopUp() {
@@ -142,7 +171,7 @@ function PurchasingConversation({
     >
       <aside className="norway-overview">
         <header className="norway-page-heading">
-          <div>
+          <div style={{ flex: "1 1 auto", minWidth: 0 }}>
             <h1>Agent checkout</h1>
             <p>
               {publicResearch
@@ -152,50 +181,331 @@ function PurchasingConversation({
                   : "Compare synthetic offers under policy or research real merchants for manual review."}
             </p>
           </div>
-          <Badge tone="success">
-            {agentIdDisplay
-              ? `Verified by Concordium (CIS-8004) · ${shortConcordium(agentIdDisplay, 10, 6)}`
-              : "Verified by Concordium (CIS-8004)"}
-          </Badge>
-          <div className="norway-card-heading" style={{ gap: "10px", flexWrap: "wrap" }}>
-            <Badge tone="info">
-              Earmark Balance:{" "}
-              {formatCcdFromMicro(balance?.agentBalanceMicroCcd)}
-              {balance?.agentBalanceMicroCcd
-                ? ` (${balance.agentBalanceMicroCcd} microCCD)`
-                : ""}
-            </Badge>
-            <Badge>
-              Mandate Spend: {mandateConsumed} / {mandateCap} microCCD
-            </Badge>
-            {walletAddress ? (
-              <>
-                <Badge tone="info">
-                  Main Wallet Balance:{" "}
-                  {formatCcdFromMicro(balance?.userBalanceMicroCcd)} (
-                  {shortConcordium(walletAddress, 6, 4)})
-                </Badge>
-                <Button
-                  type="button"
-                  variant="soft"
-                  disabled={walletBusy || !balance?.agentAddress}
-                  onClick={() => void handleTopUp()}
-                >
-                  Top Up (+0.01 CCD)
-                </Button>
-              </>
-            ) : (
-              <Button
-                type="button"
-                variant="soft"
-                disabled={walletBusy}
-                onClick={() => void handleConnectWallet()}
+          <div
+            ref={walletMenuRef}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              flexShrink: 0,
+              position: "relative",
+            }}
+          >
+            <span
+              className="badge success"
+              style={{
+                flex: "none",
+                background: "#fff",
+                border: "1px solid #e4e6e0",
+                padding: "8px 14px",
+                fontSize: "13.5px",
+                whiteSpace: "nowrap",
+              }}
+            >
+              <span
+                className="status-dot"
+                style={{ background: "#0e8f6a" }}
+                aria-hidden="true"
+              />
+              {agentIdDisplay
+                ? `Verified by Concordium (CIS-8004) · ${shortConcordium(agentIdDisplay, 10, 6)}`
+                : "Verified by Concordium (CIS-8004)"}
+            </span>
+            <button
+              type="button"
+              aria-expanded={walletOpen}
+              aria-haspopup="dialog"
+              onClick={() => setWalletOpen((open) => !open)}
+              style={{
+                background: "#fff",
+                border: "1px solid #e4e6e0",
+                borderRadius: "999px",
+                padding: "8px 14px",
+                fontSize: "13.5px",
+                fontWeight: 500,
+                color: "#0d131a",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              <Icon name="wallet" />
+              {walletAddress ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: "8px",
+                      height: "8px",
+                      borderRadius: "999px",
+                      background: "#0e8f6a",
+                      display: "inline-block",
+                    }}
+                  />
+                  <span>
+                    {formatCcdFromMicro(balance?.userBalanceMicroCcd)}
+                  </span>
+                  <span
+                    style={{
+                      color: "#5b6470",
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "12px",
+                    }}
+                  >
+                    {shortConcordium(walletAddress, 6, 4)}
+                  </span>
+                </>
+              ) : (
+                <span>Connect Wallet</span>
+              )}
+            </button>
+            {walletOpen && (
+              <div
+                role="dialog"
+                aria-label="Concordium Wallet"
+                style={{
+                  position: "absolute",
+                  top: "calc(100% + 10px)",
+                  right: 0,
+                  zIndex: 40,
+                  width: "340px",
+                  maxWidth: "calc(100vw - 32px)",
+                  background: "#fff",
+                  border: "1px solid #e4e6e0",
+                  borderRadius: "18px",
+                  padding: "18px",
+                  boxShadow: "0 16px 40px rgba(17, 22, 28, 0.12)",
+                  color: "#11161c",
+                }}
               >
-                Connect Wallet (Optional)
-              </Button>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                  }}
+                >
+                  <strong style={{ fontSize: "15px", fontWeight: 600 }}>
+                    Concordium Wallet
+                  </strong>
+                  <button
+                    type="button"
+                    aria-label="Close wallet menu"
+                    onClick={() => setWalletOpen(false)}
+                    style={{
+                      background: "#f3f4f1",
+                      border: "1px solid #e4e6e0",
+                      borderRadius: "999px",
+                      width: "28px",
+                      height: "28px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "#5b6470",
+                      fontSize: "16px",
+                      lineHeight: 1,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                </div>
+                <div
+                  style={{
+                    background: "#f3f4f1",
+                    border: "1px solid #e4e6e0",
+                    borderRadius: "12px",
+                    padding: "10px 12px",
+                    fontSize: "12px",
+                    lineHeight: 1.45,
+                    color: "#5b6470",
+                    margin: "12px 0 14px",
+                  }}
+                >
+                  Concordium Testnet · TESTNET ONLY. Demo CCD has no real-money
+                  value. Gas fees are sponsored via x402.
+                </div>
+                {walletAddress ? (
+                  <div>
+                    <div
+                      style={{
+                        fontSize: "11px",
+                        fontFamily: "var(--font-mono)",
+                        letterSpacing: "0.06em",
+                        color: "#5b6470",
+                        textTransform: "uppercase",
+                        marginBottom: "4px",
+                      }}
+                    >
+                      Connected Account
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "12px",
+                        wordBreak: "break-all",
+                        color: "#11161c",
+                        marginBottom: "12px",
+                      }}
+                    >
+                      {walletAddress}
+                    </div>
+                    <div
+                      style={{
+                        display: "grid",
+                        gap: "8px",
+                        padding: "10px 12px",
+                        borderRadius: "12px",
+                        border: "1px solid #e4e6e0",
+                        background: "#f9f9f7",
+                        marginBottom: "14px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "8px",
+                          fontSize: "13px",
+                        }}
+                      >
+                        <span style={{ color: "#5b6470" }}>
+                          Main Wallet Balance
+                        </span>
+                        <strong style={{ fontFamily: "var(--font-mono)" }}>
+                          {formatCcdFromMicro(balance?.userBalanceMicroCcd)}
+                        </strong>
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "8px",
+                          fontSize: "13px",
+                        }}
+                      >
+                        <span style={{ color: "#5b6470" }}>
+                          Earmark Balance
+                        </span>
+                        <strong style={{ fontFamily: "var(--font-mono)" }}>
+                          {formatCcdFromMicro(balance?.agentBalanceMicroCcd)}
+                        </strong>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={walletBusy || !balance?.agentAddress}
+                      onClick={() => void handleTopUp()}
+                      style={{
+                        background: "#0d131a",
+                        color: "#fff",
+                        border: "1px solid #0d131a",
+                        borderRadius: "12px",
+                        padding: "10px 14px",
+                        fontSize: "14px",
+                        fontWeight: 500,
+                        width: "100%",
+                        cursor:
+                          walletBusy || !balance?.agentAddress
+                            ? "not-allowed"
+                            : "pointer",
+                        opacity:
+                          walletBusy || !balance?.agentAddress ? 0.65 : 1,
+                      }}
+                    >
+                      Top Up Earmark (+0.01 CCD)
+                    </button>
+                    {walletNote && (
+                      <p
+                        style={{
+                          fontSize: "12px",
+                          color: "#5b6470",
+                          margin: "8px 0 0",
+                        }}
+                      >
+                        {walletNote}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleDisconnectWallet}
+                      style={{
+                        background: "transparent",
+                        border: "1px solid #e4e6e0",
+                        borderRadius: "12px",
+                        padding: "8px 12px",
+                        fontSize: "13px",
+                        color: "#5b6470",
+                        marginTop: "8px",
+                        width: "100%",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                ) : (
+                  <div>
+                    <p
+                      style={{
+                        margin: "0 0 12px",
+                        fontSize: "13.5px",
+                        color: "#5b6470",
+                      }}
+                    >
+                      Wallet not connected.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={walletBusy}
+                      onClick={() => void handleConnectWallet()}
+                      style={{
+                        background: "#0d131a",
+                        color: "#fff",
+                        border: "1px solid #0d131a",
+                        borderRadius: "12px",
+                        padding: "10px 14px",
+                        fontSize: "14px",
+                        fontWeight: 500,
+                        width: "100%",
+                        cursor: walletBusy ? "not-allowed" : "pointer",
+                        opacity: walletBusy ? 0.65 : 1,
+                      }}
+                    >
+                      {walletBusy ? "Connecting…" : "Connect Wallet"}
+                    </button>
+                    {walletExtensionMissing && (
+                      <p
+                        style={{
+                          fontSize: "12px",
+                          color: "#5b6470",
+                          margin: "10px 0 0",
+                        }}
+                      >
+                        Install Concordium Wallet for Web to connect.
+                      </p>
+                    )}
+                    {walletNote && (
+                      <p
+                        style={{
+                          fontSize: "12px",
+                          color: "#5b6470",
+                          margin: "8px 0 0",
+                        }}
+                      >
+                        {walletNote}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
-          {walletNote && <p className="micro">{walletNote}</p>}
         </header>
         <section
           className="norway-budget"
@@ -228,13 +538,51 @@ function PurchasingConversation({
             </Badge>
           </div>
           {publicResearch ? (
-            <div className="norway-budget-main">
-              <strong>Set a budget</strong>
-              <p>
-                Compare offers within your limit. This does not authorize
-                spending.
-              </p>
-            </div>
+            <>
+              <div className="norway-budget-main">
+                <strong>Set a budget</strong>
+                <p>
+                  Compare offers within your limit. This does not authorize
+                  spending.
+                </p>
+              </div>
+              <div
+                style={{
+                  marginTop: "18px",
+                  paddingTop: "16px",
+                  borderTop: "1px solid rgba(255, 255, 255, 0.12)",
+                }}
+              >
+                <dl
+                  className="norway-budget-values"
+                  style={{ flexWrap: "wrap", gap: "16px 28px" }}
+                >
+                  <div>
+                    <dt>Earmark Balance</dt>
+                    <dd>
+                      {formatCcdFromMicro(balance?.agentBalanceMicroCcd)}
+                      {balance?.agentBalanceMicroCcd ? (
+                        <span
+                          style={{
+                            marginLeft: "8px",
+                            fontSize: "12px",
+                            color: "#9aa4b2",
+                          }}
+                        >
+                          ({balance.agentBalanceMicroCcd} microCCD)
+                        </span>
+                      ) : null}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Mandate Spend</dt>
+                    <dd>
+                      {mandateConsumed} / {mandateCap} microCCD
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </>
           ) : chatMode && !judgeSandbox ? (
             <div className="norway-budget-main">
               <strong>

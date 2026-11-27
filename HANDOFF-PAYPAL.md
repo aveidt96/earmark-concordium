@@ -9562,3 +9562,19 @@ Changes:
   + `Top Up (+0.01 CCD)` controls in the header, refreshing automatically after
   x402 settlements.
 - `HANDOFF-PAYPAL.md`: recorded these changes.
+
+### 2026-11-27 — Header proportions, dark budget card Earmark Balance, and Connect Wallet popover
+
+Request: Restore the original wide single-row `Agent checkout` header proportions, move `Earmark Balance` and `Mandate Spend` into the dark `Set a budget` card, and replace the stacked header wallet controls with a crisp white `Connect Wallet` / `Main Wallet Balance` pill and warm-stone/dark-charcoal popover inside `web/src/components/paypal-agent-console.tsx`.
+
+Changes:
+- `web/src/components/paypal-agent-console.tsx`:
+  - Restored `<header className="norway-page-heading">` to two columns so the title/subtitle spans the left side and only the `Verified by Concordium (CIS-8004)` pill and crisp white `Connect Wallet` / `Main Wallet Balance` pill remain on the top-right.
+  - Added `walletOpen`, `walletExtensionMissing`, `walletMenuRef`, Escape/outside-click dismissal, and `handleDisconnectWallet` to drive a compact `Concordium Wallet` popover featuring the Testnet notice box, `Connect Wallet` action (with extension helper note when missing), connected account address, `Main Wallet Balance`, `Earmark Balance`, `Top Up Earmark (+0.01 CCD)`, and `Disconnect`.
+  - Moved `Earmark Balance` and `Mandate Spend` into a dark footer stat row inside the `RESEARCH BUDGET` (`Set a budget`) card; left `Policy checks` and `Private by design` untouched.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos at lines 1009 and 1086).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request to avoid breaking demo dependencies), then passed on retry (`exit code 0`, all routes built cleanly).
