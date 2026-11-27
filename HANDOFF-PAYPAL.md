@@ -9578,3 +9578,18 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos at lines 1009 and 1086).
 - `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request to avoid breaking demo dependencies), then passed on retry (`exit code 0`, all routes built cleanly).
+
+### 2026-11-27 — Dedicated Earmark Balance dark hero card
+
+Request: Refine the dark hero card in `web/src/components/paypal-agent-console.tsx` so the entire card is dedicated exclusively to displaying the live Earmark Balance available for autonomous Concordium x402 settlements.
+
+Changes:
+- `web/src/components/paypal-agent-console.tsx`:
+  - Replaced the `RESEARCH BUDGET` / `Review only` / `Set a budget` hero card content in the `publicResearch` branch with `EARMARK BALANCE`, `x402 Settlement Ready`, the live formatted CCD balance (with `Loading…` fallback) + exact `microCCD` readout, and the subtitle `Balance authorized for autonomous Concordium x402 settlements.`.
+  - Removed the divider line, bottom `Earmark Balance` / `Mandate Spend` footer row, and the now-unused `mandateConsumed` / `mandateCap` locals.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos at lines 975 and 1052).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).

@@ -158,8 +158,6 @@ function PurchasingConversation({
 
   const agentIdDisplay =
     balance?.concordiumAgentId || audit?.concordiumAgentId || "";
-  const mandateConsumed = balance?.mandate.consumedMinor ?? "0";
-  const mandateCap = balance?.mandate.capMinor ?? "1000000";
 
   const current = chatMode ? chatResult : loading ? null : result;
   const allowed = current?.authorizationDecision.allowed === true;
@@ -511,7 +509,7 @@ function PurchasingConversation({
           className="norway-budget"
           aria-label={
             publicResearch
-              ? "Real merchant research budget"
+              ? "Earmark Balance"
               : chatMode
                 ? judgeSandbox
                   ? "Synthetic judge policy budget"
@@ -522,7 +520,7 @@ function PurchasingConversation({
           <div className="norway-card-heading">
             <h3>
               {publicResearch
-                ? "RESEARCH BUDGET"
+                ? "EARMARK BALANCE"
                 : judgeSandbox
                   ? "SYNTHETIC JUDGE POLICY"
                   : chatMode
@@ -531,58 +529,26 @@ function PurchasingConversation({
             </h3>
             <Badge tone="success">
               {publicResearch
-                ? "Review only"
+                ? "x402 Settlement Ready"
                 : chatMode
                   ? "Evaluation only"
                   : "Completed"}
             </Badge>
           </div>
           {publicResearch ? (
-            <>
-              <div className="norway-budget-main">
-                <strong>Set a budget</strong>
-                <p>
-                  Compare offers within your limit. This does not authorize
-                  spending.
-                </p>
-              </div>
-              <div
-                style={{
-                  marginTop: "18px",
-                  paddingTop: "16px",
-                  borderTop: "1px solid rgba(255, 255, 255, 0.12)",
-                }}
-              >
-                <dl
-                  className="norway-budget-values"
-                  style={{ flexWrap: "wrap", gap: "16px 28px" }}
-                >
-                  <div>
-                    <dt>Earmark Balance</dt>
-                    <dd>
-                      {formatCcdFromMicro(balance?.agentBalanceMicroCcd)}
-                      {balance?.agentBalanceMicroCcd ? (
-                        <span
-                          style={{
-                            marginLeft: "8px",
-                            fontSize: "12px",
-                            color: "#9aa4b2",
-                          }}
-                        >
-                          ({balance.agentBalanceMicroCcd} microCCD)
-                        </span>
-                      ) : null}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Mandate Spend</dt>
-                    <dd>
-                      {mandateConsumed} / {mandateCap} microCCD
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            </>
+            <div className="norway-budget-main">
+              <strong>
+                {balance?.agentBalanceMicroCcd
+                  ? formatCcdFromMicro(balance.agentBalanceMicroCcd)
+                  : "Loading…"}
+                {balance?.agentBalanceMicroCcd ? (
+                  <span> {balance.agentBalanceMicroCcd} microCCD</span>
+                ) : null}
+              </strong>
+              <p>
+                Balance authorized for autonomous Concordium x402 settlements.
+              </p>
+            </div>
           ) : chatMode && !judgeSandbox ? (
             <div className="norway-budget-main">
               <strong>
