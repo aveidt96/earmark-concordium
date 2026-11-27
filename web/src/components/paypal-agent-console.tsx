@@ -28,6 +28,19 @@ import {
   type PurchasingChatResult,
 } from "../lib/paypal-agent";
 
+type EarmarkBalanceSnapshot = ConcordiumBalanceSnapshot & {
+  availableAllowanceMicroCcd?: string;
+};
+
+function parseCcdToMicroCcd(raw: string): bigint | null {
+  const trimmed = raw.trim();
+  if (!/^\d+(?:\.\d{1,6})?$/.test(trimmed)) return null;
+  const [wholeStr = "0", fracStr = ""] = trimmed.split(".");
+  const micro =
+    BigInt(wholeStr) * 1_000_000n + BigInt(fracStr.padEnd(6, "0"));
+  return micro > 0n ? micro : null;
+}
+
 function formatMinorUsd(minor: string | undefined, currency = "USD") {
   if (!minor) return `$0.00 ${currency}`;
   const value = BigInt(minor);
@@ -51,12 +64,13 @@ function PurchasingConversation({
     null,
   );
   const [audit, setAudit] = useState<ConcordiumAuditSnapshot | null>(null);
-  const [balance, setBalance] = useState<ConcordiumBalanceSnapshot | null>(null);
+  const [balance, setBalance] = useState<EarmarkBalanceSnapshot | null>(null);
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [walletNote, setWalletNote] = useState("");
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
   const [walletExtensionMissing, setWalletExtensionMissing] = useState(false);
+  const [allotCcd, setAllotCcd] = useState("100");
   const walletMenuRef = useRef<HTMLDivElement | null>(null);
 
   const refreshBalance = useCallback((address?: string | null) => {
@@ -137,20 +151,74 @@ function PurchasingConversation({
     refreshBalance(null);
   }
 
-  async function handleTopUp() {
+  async function handleFundEarmark() {
     if (!walletAddress || !balance?.agentAddress) return;
+    const addMicro = parseCcdToMicroCcd(allotCcd);
+    if (!addMicro) {
+      setWalletNote("Enter a positive CCD amount (up to 6 decimals).");
+      return;
+    }
+    const label = allotCcd.trim();
     setWalletBusy(true);
-    setWalletNote("Sending +0.01 CCD top-up…");
     try {
-      const txHash = await topUpEarmark(
-        walletAddress,
-        balance.agentAddress,
-        10_000n,
+      let txHash: string | undefined;
+      if (walletAddress !== balance.agentAddress) {
+        setWalletNote(`Transferring ${label} CCD to Earmark…`);
+        txHash = await topUpEarmark(
+          walletAddress,
+          balance.agentAddress,
+          addMicro,
+        );
+      } else {
+        setWalletNote(`Allocating ${label} CCD to Earmark Balance…`);
+      }
+
+      const res = await fetch("/api/concordium/balance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          addMicroCcd: addMicro.toString(),
+          ...(txHash ? { txHash } : {}),
+        }),
+      });
+      if (!res.ok) {
+        setWalletNote("Failed to credit Earmark Balance.");
+        return;
+      }
+      const updated = (await res.json()) as {
+        consumedMinor?: string;
+        capMinor?: string;
+        availableAllowanceMicroCcd?: string;
+      };
+      if (
+        updated.availableAllowanceMicroCcd &&
+        updated.capMinor &&
+        updated.consumedMinor
+      ) {
+        const nextAllowance = updated.availableAllowanceMicroCcd;
+        const nextCap = updated.capMinor;
+        const nextConsumed = updated.consumedMinor;
+        setBalance((prev) =>
+          prev
+            ? {
+                ...prev,
+                availableAllowanceMicroCcd: nextAllowance,
+                mandate: {
+                  consumedMinor: nextConsumed,
+                  capMinor: nextCap,
+                },
+              }
+            : prev,
+        );
+      }
+      setWalletNote(
+        txHash
+          ? `Funded +${label} CCD (${shortConcordium(txHash)}).`
+          : `Allotted +${label} CCD to Earmark Balance.`,
       );
-      setWalletNote(`Top-up submitted: ${shortConcordium(txHash)}`);
       refreshBalance(walletAddress);
     } catch {
-      setWalletNote("Top-up cancelled or failed.");
+      setWalletNote("Funding cancelled or failed.");
     } finally {
       setWalletBusy(false);
     }
@@ -158,6 +226,15 @@ function PurchasingConversation({
 
   const agentIdDisplay =
     balance?.concordiumAgentId || audit?.concordiumAgentId || "";
+  const availableAllowanceMicroCcd = balance
+    ? (balance.availableAllowanceMicroCcd ??
+      (() => {
+        const diff =
+          BigInt(balance.mandate.capMinor) -
+          BigInt(balance.mandate.consumedMinor);
+        return (diff > 0n ? diff : 0n).toString();
+      })())
+    : null;
 
   const current = chatMode ? chatResult : loading ? null : result;
   const allowed = current?.authorizationDecision.allowed === true;
@@ -391,14 +468,74 @@ function PurchasingConversation({
                           Earmark Balance
                         </span>
                         <strong style={{ fontFamily: "var(--font-mono)" }}>
-                          {formatCcdFromMicro(balance?.agentBalanceMicroCcd)}
+                          {formatCcdFromMicro(availableAllowanceMicroCcd)}
                         </strong>
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        display: "grid",
+                        gap: "8px",
+                        marginBottom: "10px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                        }}
+                      >
+                        {(["10", "100"] as const).map((preset) => {
+                          const active = allotCcd.trim() === preset;
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setAllotCcd(preset)}
+                              style={{
+                                flex: "0 0 auto",
+                                background: active ? "#0d131a" : "#f3f4f1",
+                                color: active ? "#fff" : "#11161c",
+                                border: active
+                                  ? "1px solid #0d131a"
+                                  : "1px solid #e4e6e0",
+                                borderRadius: "10px",
+                                padding: "6px 10px",
+                                fontSize: "12.5px",
+                                fontWeight: 500,
+                                cursor: "pointer",
+                              }}
+                            >
+                              {preset} CCD
+                            </button>
+                          );
+                        })}
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          aria-label="Allotment amount in CCD"
+                          value={allotCcd}
+                          onChange={(event) => setAllotCcd(event.target.value)}
+                          placeholder="100"
+                          style={{
+                            flex: "1 1 0",
+                            minWidth: 0,
+                            background: "#fff",
+                            border: "1px solid #e4e6e0",
+                            borderRadius: "10px",
+                            padding: "6px 10px",
+                            fontSize: "13px",
+                            fontFamily: "var(--font-mono)",
+                            color: "#11161c",
+                          }}
+                        />
                       </div>
                     </div>
                     <button
                       type="button"
                       disabled={walletBusy || !balance?.agentAddress}
-                      onClick={() => void handleTopUp()}
+                      onClick={() => void handleFundEarmark()}
                       style={{
                         background: "#0d131a",
                         color: "#fff",
@@ -416,7 +553,7 @@ function PurchasingConversation({
                           walletBusy || !balance?.agentAddress ? 0.65 : 1,
                       }}
                     >
-                      Top Up Earmark (+0.01 CCD)
+                      {walletBusy ? "Funding…" : "Fund Earmark"}
                     </button>
                     {walletNote && (
                       <p
@@ -538,11 +675,11 @@ function PurchasingConversation({
           {publicResearch ? (
             <div className="norway-budget-main">
               <strong>
-                {balance?.agentBalanceMicroCcd
-                  ? formatCcdFromMicro(balance.agentBalanceMicroCcd)
+                {availableAllowanceMicroCcd !== null
+                  ? formatCcdFromMicro(availableAllowanceMicroCcd)
                   : "Loading…"}
-                {balance?.agentBalanceMicroCcd ? (
-                  <span> {balance.agentBalanceMicroCcd} microCCD</span>
+                {availableAllowanceMicroCcd !== null ? (
+                  <span> {availableAllowanceMicroCcd} microCCD</span>
                 ) : null}
               </strong>
               <p>

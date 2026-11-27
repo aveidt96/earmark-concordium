@@ -9593,3 +9593,21 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos at lines 975 and 1052).
 - `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).
+
+### 2026-11-27 — Earmark allowance calculation and Main Wallet -> Earmark allotment flow
+
+Request: Display only the pre-funded settlement allowance (`capMinor - consumedMinor`) as the Earmark Balance instead of the full on-chain agent account balance, and add a Main Wallet -> Earmark allotment flow (`10 CCD` / `100 CCD` presets + input + `Fund Earmark`) backed by `POST /api/concordium/balance`.
+
+Changes:
+- `web/src/app/api/concordium/balance/route.ts`:
+  - Added BigInt-safe `computeAvailableAllowance(capMinor, consumedMinor)` and included `availableAllowanceMicroCcd` in `GET /api/concordium/balance`.
+  - Added `POST /api/concordium/balance` validating positive integer `addMicroCcd` (and optional `txHash`), incrementing `cap_minor = cap_minor + $1::bigint` on the active mandate in Neon PostgreSQL, and returning `{ ok, consumedMinor, capMinor, availableAllowanceMicroCcd }`.
+- `web/src/components/paypal-agent-console.tsx`:
+  - Updated the dark `EARMARK BALANCE` hero card and the wallet popover's `Earmark Balance` row to display `availableAllowanceMicroCcd` (formatted CCD + microCCD) rather than `agentBalanceMicroCcd`, refreshing automatically after settlements and funding.
+  - Replaced the fixed `+0.01 CCD` top-up button with quick presets (`10 CCD`, `100 CCD`, defaulting to `100`), a decimal CCD input, and `Fund Earmark` (sending an on-chain transfer via `topUpEarmark` when `walletAddress !== agentAddress`, skipping self-transfer when equal on Testnet, crediting the allowance via `POST /api/concordium/balance`, and refreshing both balances).
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/app/api/concordium/balance/route.ts web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
+- `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes compiled cleanly; Next.js `16.4.3` security advisory reminder skipped per user instruction).
