@@ -41,6 +41,16 @@ function parseCcdToMicroCcd(raw: string): bigint | null {
   return micro > 0n ? micro : null;
 }
 
+function formatMicroCcdInput(microCcd: string): string {
+  const value = BigInt(microCcd);
+  const whole = value / 1_000_000n;
+  const frac = (value % 1_000_000n)
+    .toString()
+    .padStart(6, "0")
+    .replace(/0+$/, "");
+  return frac ? `${whole.toString()}.${frac}` : whole.toString();
+}
+
 function formatMinorUsd(minor: string | undefined, currency = "USD") {
   if (!minor) return `$0.00 ${currency}`;
   const value = BigInt(minor);
@@ -233,6 +243,79 @@ function PurchasingConversation({
     }
   }
 
+  async function handleDefundEarmark() {
+    if (!walletAddress) return;
+    const amountMicro = parseCcdToMicroCcd(allotCcd);
+    if (!amountMicro) {
+      setWalletNote("Enter a positive CCD amount (up to 6 decimals).");
+      return;
+    }
+    const label = allotCcd.trim();
+    setWalletBusy(true);
+    setWalletNote(`Withdrawing ${label} CCD from Earmark…`);
+    try {
+      const res = await fetch("/api/concordium/balance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "defund",
+          amountMicroCcd: amountMicro.toString(),
+          walletAddress,
+        }),
+      });
+      if (!res.ok) {
+        let errMsg = "Failed to defund Earmark Balance.";
+        try {
+          const errBody = (await res.json()) as { error?: unknown };
+          if (typeof errBody.error === "string" && errBody.error.trim()) {
+            errMsg = errBody.error.trim();
+          }
+        } catch {
+          // Keep fallback error message if response is not JSON.
+        }
+        setWalletNote(errMsg);
+        return;
+      }
+      const updated = (await res.json()) as {
+        consumedMinor?: string;
+        capMinor?: string;
+        availableAllowanceMicroCcd?: string;
+        txHash?: string;
+      };
+      if (
+        updated.availableAllowanceMicroCcd !== undefined &&
+        updated.capMinor !== undefined &&
+        updated.consumedMinor !== undefined
+      ) {
+        const nextAllowance = updated.availableAllowanceMicroCcd;
+        const nextCap = updated.capMinor;
+        const nextConsumed = updated.consumedMinor;
+        setBalance((prev) =>
+          prev
+            ? {
+                ...prev,
+                availableAllowanceMicroCcd: nextAllowance,
+                mandate: {
+                  consumedMinor: nextConsumed,
+                  capMinor: nextCap,
+                },
+              }
+            : prev,
+        );
+      }
+      setWalletNote(
+        updated.txHash
+          ? `Defunded -${label} CCD (${shortConcordium(updated.txHash)}).`
+          : `Defunded -${label} CCD from Earmark Balance.`,
+      );
+      refreshBalance(walletAddress);
+    } catch {
+      setWalletNote("Defund cancelled or failed.");
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
   const agentIdDisplay =
     balance?.concordiumAgentId || audit?.concordiumAgentId || "";
   const availableAllowanceMicroCcd = balance
@@ -244,6 +327,9 @@ function PurchasingConversation({
         return (diff > 0n ? diff : 0n).toString();
       })())
     : null;
+  const canDefund =
+    availableAllowanceMicroCcd !== null &&
+    BigInt(availableAllowanceMicroCcd) > 0n;
 
   const current = chatMode ? chatResult : loading ? null : result;
   const allowed = current?.authorizationDecision.allowed === true;
@@ -520,6 +606,31 @@ function PurchasingConversation({
                             </button>
                           );
                         })}
+                        <button
+                          type="button"
+                          disabled={!canDefund}
+                          onClick={() => {
+                            if (availableAllowanceMicroCcd) {
+                              setAllotCcd(
+                                formatMicroCcdInput(availableAllowanceMicroCcd),
+                              );
+                            }
+                          }}
+                          style={{
+                            flex: "0 0 auto",
+                            background: "#f3f4f1",
+                            color: "#11161c",
+                            border: "1px solid #e4e6e0",
+                            borderRadius: "10px",
+                            padding: "6px 9px",
+                            fontSize: "12.5px",
+                            fontWeight: 500,
+                            cursor: canDefund ? "pointer" : "not-allowed",
+                            opacity: canDefund ? 1 : 0.5,
+                          }}
+                        >
+                          Max
+                        </button>
                         <input
                           type="text"
                           inputMode="decimal"
@@ -541,29 +652,59 @@ function PurchasingConversation({
                         />
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={walletBusy || !balance?.agentAddress}
-                      onClick={() => void handleFundEarmark()}
+                    <div
                       style={{
-                        background: "#0d131a",
-                        color: "#fff",
-                        border: "1px solid #0d131a",
-                        borderRadius: "12px",
-                        padding: "10px 14px",
-                        fontSize: "14px",
-                        fontWeight: 500,
-                        width: "100%",
-                        cursor:
-                          walletBusy || !balance?.agentAddress
-                            ? "not-allowed"
-                            : "pointer",
-                        opacity:
-                          walletBusy || !balance?.agentAddress ? 0.65 : 1,
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: "8px",
                       }}
                     >
-                      {walletBusy ? "Funding…" : "Fund Earmark"}
-                    </button>
+                      <button
+                        type="button"
+                        disabled={walletBusy || !balance?.agentAddress}
+                        onClick={() => void handleFundEarmark()}
+                        style={{
+                          background: "#0d131a",
+                          color: "#fff",
+                          border: "1px solid #0d131a",
+                          borderRadius: "12px",
+                          padding: "10px 12px",
+                          fontSize: "13.5px",
+                          fontWeight: 500,
+                          width: "100%",
+                          cursor:
+                            walletBusy || !balance?.agentAddress
+                              ? "not-allowed"
+                              : "pointer",
+                          opacity:
+                            walletBusy || !balance?.agentAddress ? 0.65 : 1,
+                        }}
+                      >
+                        {walletBusy ? "Working…" : "Fund Earmark"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={walletBusy || !canDefund}
+                        onClick={() => void handleDefundEarmark()}
+                        style={{
+                          background: "#f3f4f1",
+                          color: "#11161c",
+                          border: "1px solid #e4e6e0",
+                          borderRadius: "12px",
+                          padding: "10px 12px",
+                          fontSize: "13.5px",
+                          fontWeight: 500,
+                          width: "100%",
+                          cursor:
+                            walletBusy || !canDefund
+                              ? "not-allowed"
+                              : "pointer",
+                          opacity: walletBusy || !canDefund ? 0.55 : 1,
+                        }}
+                      >
+                        Defund Earmark
+                      </button>
+                    </div>
                     {walletNote && (
                       <p
                         style={{

@@ -9636,3 +9636,25 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/app/api/concordium/balance/route.ts web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
 - `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly; Next.js `16.4.3` security advisory reminder skipped per user instruction).
+
+### 2026-11-27 — Add "Defund Earmark" withdrawal flow
+
+Request: Add a minimal `Defund Earmark` flow so users can withdraw unspent CCD allowance from Earmark back to their connected Main Wallet, without new packages, new files, or Neon schema changes.
+
+Changes:
+- `web/src/lib/concordium.ts`: added `transferFromAgentAccountMicroCcd(toAddress, microCcdAmount)` using `ConcordiumGRPCNodeClient` (`@concordium/web-sdk/nodejs`) and `AccountTransactionType.Transfer` signed by the server agent key to return CCD on-chain to the user's Main Wallet.
+- `web/src/app/api/concordium/balance/route.ts`:
+  - Extended `POST` (preserving backwards compatibility with `{ addMicroCcd }`) to accept `{ action?: "fund" | "defund", amountMicroCcd?, addMicroCcd?, walletAddress?, txHash? }`.
+  - For `action === "defund"`: validates `0 < amountMicroCcd <= currentAvailable` (returning HTTP `400` `"Defund amount exceeds available Earmark Balance."` if exceeded), sends an on-chain transfer via `transferFromAgentAccountMicroCcd` when `walletAddress` differs from `agentAddress` (skipping self-transfer if equal), and updates Neon cleanly—inserting a new `ACTIVE` mandate with `cap_minor = currentAvailable - amountMicroCcd` for partial defunds, or marking `ACTIVE` mandates `CLOSED` when defunding to `0` (respecting `mandates_cap_minor_check`, `protect_mandate()`, and `check_ledger()`).
+  - Updated `GET` to treat a latest `CLOSED` mandate as `0` available allowance.
+- `web/src/components/paypal-agent-console.tsx`: added a `Max` quick-fill button (`formatMicroCcdInput`) and a warm-stone secondary `Defund Earmark` button alongside `Fund Earmark` in the Concordium Wallet popover (disabled when `availableAllowanceMicroCcd <= 0n` or busy), surfacing `data.error` on failure and refreshing both balances immediately.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- Live Neon verification (`next start -H 127.0.0.1 -p 3098`):
+  - `GET /api/concordium/balance` before: HTTP `200`, `availableAllowanceMicroCcd: "250999000"`.
+  - `POST /api/concordium/balance` (`{ "action": "defund", "amountMicroCcd": "10000000" }`): HTTP `200`, `availableAllowanceMicroCcd: "240999000"` (`consumedMinor: "0"`, `capMinor: "240999000"`).
+  - `GET /api/concordium/balance` after: HTTP `200`, `availableAllowanceMicroCcd: "240999000"`.
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/lib/concordium.ts web/src/app/api/concordium/balance/route.ts web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).

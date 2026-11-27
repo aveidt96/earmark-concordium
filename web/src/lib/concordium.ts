@@ -1,6 +1,17 @@
 import "server-only";
 import { resolve } from "node:path";
-import { AccountAddress, buildBasicAccountSigner } from "@concordium/web-sdk";
+import {
+  AccountAddress,
+  AccountTransactionType,
+  buildBasicAccountSigner,
+  CcdAmount,
+  signTransaction,
+  TransactionExpiry,
+} from "@concordium/web-sdk";
+import {
+  ConcordiumGRPCNodeClient,
+  credentials,
+} from "@concordium/web-sdk/nodejs";
 import {
   CCD_ASSET_IDENTIFIER,
   CONCORDIUM_ADDRESS_REGEX,
@@ -178,6 +189,47 @@ export async function getConcordiumAccountBalanceMicroCcd(
   );
   const info = await signer.getAccountInfo(address);
   return info.accountAmount?.microCcdAmount?.toString?.() ?? "0";
+}
+
+export async function transferFromAgentAccountMicroCcd(
+  toAddress: string,
+  microCcdAmount: bigint,
+): Promise<string> {
+  if (!CONCORDIUM_ADDRESS_REGEX.test(toAddress)) {
+    throw new Error("INVALID_CONCORDIUM_ADDRESS");
+  }
+  if (microCcdAmount <= 0n) {
+    throw new Error("INVALID_TRANSFER_AMOUNT");
+  }
+  const config = getConcordiumConfig();
+  const [host, port] = parseGrpcUrl(
+    getConcordiumGrpcUrl(CONCORDIUM_TESTNET_CAIP2),
+  );
+  const client = new ConcordiumGRPCNodeClient(
+    host,
+    port,
+    credentials.createSsl(),
+  );
+  const sender = AccountAddress.fromBase58(config.agentAddress);
+  const nonce = await client.getNextAccountNonce(sender);
+  const tx = {
+    type: AccountTransactionType.Transfer,
+    header: {
+      expiry: TransactionExpiry.fromDate(new Date(Date.now() + 5 * 60 * 1000)),
+      nonce: nonce.nonce,
+      sender,
+    },
+    payload: {
+      amount: CcdAmount.fromMicroCcd(microCcdAmount),
+      toAddress: AccountAddress.fromBase58(toAddress),
+    },
+  };
+  const signature = await signTransaction(
+    tx,
+    buildBasicAccountSigner(config.agentPrivateKey),
+  );
+  const txHash = await client.sendAccountTransaction(tx, signature);
+  return txHash.toString();
 }
 
 export function createConcordiumClientScheme(
