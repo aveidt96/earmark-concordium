@@ -182,7 +182,16 @@ function PurchasingConversation({
         }),
       });
       if (!res.ok) {
-        setWalletNote("Failed to credit Earmark Balance.");
+        let errMsg = "Failed to credit Earmark Balance.";
+        try {
+          const errBody = (await res.json()) as { error?: unknown };
+          if (typeof errBody.error === "string" && errBody.error.trim()) {
+            errMsg = errBody.error.trim();
+          }
+        } catch {
+          // Keep fallback error message if response is not JSON.
+        }
+        setWalletNote(errMsg);
         return;
       }
       const updated = (await res.json()) as {

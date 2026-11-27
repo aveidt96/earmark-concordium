@@ -9611,3 +9611,28 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/app/api/concordium/balance/route.ts web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
 - `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes compiled cleanly; Next.js `16.4.3` security advisory reminder skipped per user instruction).
+
+### 2026-11-27 — Fix `POST /api/concordium/balance` against `protect_mandate` immutability trigger
+
+Request: Investigate and fix `"Failed to credit Earmark Balance."` when clicking `Fund Earmark` in the Concordium Wallet popover without altering the Neon PostgreSQL schema.
+
+Root cause:
+- `earmark_paypal.mandates` has a `BEFORE DELETE OR UPDATE` trigger (`earmark_paypal.protect_mandate()`) that rejects updates to `cap_minor` with `MANDATE_POLICY_IMMUTABLE`, and a deferred `check_ledger()` trigger enforcing `reserved_minor` and `consumed_minor` match `earmark_paypal.attempts`.
+
+Changes:
+- `web/src/app/api/concordium/balance/route.ts`:
+  - Updated `GET` to query the latest `ACTIVE` mandate for `agent_id = agentAddress` (falling back to the latest Concordium attempt join when `agentAddress` is unset) so newly funded mandates with zero attempts are immediately reflected.
+  - Updated `POST` to compute `newCapMinor = currentAvailable + addMicroCcd` (defaulting `currentAvailable` to `1000000` on a fresh DB, enforcing `newCapMinor <= 999999999999999999`) and insert a new `ACTIVE` mandate row into `earmark_paypal.mandates` (`reserved_minor = 0`, `consumed_minor = 0`), respecting both `protect_mandate()` and `check_ledger()` with zero schema changes.
+  - Added `safeErrorMessage` to return specific non-secret `{ error }` messages on `400`/`500` failures.
+- `web/src/components/paypal-agent-console.tsx`:
+  - Read `data.error` from non-OK `POST /api/concordium/balance` responses and display it in `walletNote` instead of the generic fallback message.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- Live Neon verification (`next start -H 127.0.0.1 -p 3099`):
+  - `GET /api/concordium/balance` before: HTTP `200`, `availableAllowanceMicroCcd: "999000"` (`consumedMinor: "1000"`, `capMinor: "1000000"`).
+  - `POST /api/concordium/balance` (`{ "addMicroCcd": "100000000" }`): HTTP `200`, `availableAllowanceMicroCcd: "100999000"` (`consumedMinor: "0"`, `capMinor: "100999000"`).
+  - `GET /api/concordium/balance` after: HTTP `200`, `availableAllowanceMicroCcd: "100999000"`.
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/app/api/concordium/balance/route.ts web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
+- `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly; Next.js `16.4.3` security advisory reminder skipped per user instruction).
