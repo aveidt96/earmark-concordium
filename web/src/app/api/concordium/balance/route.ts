@@ -196,18 +196,19 @@ export async function POST(request: Request) {
         ? body.txHash.trim().slice(0, 128)
         : undefined;
 
-    const { agentAddress } = getPublicConcordiumAgentInfo();
+    const { agentAddress, concordiumAgentId } = getPublicConcordiumAgentInfo();
     const policyAgentId = agentAddress || "concordium-agent";
 
     pool = new pg.Pool({ connectionString: getDatabaseUrl() });
     const latest = agentAddress
       ? await pool.query<{
+          id: string;
           owner_id: string;
           status: string;
           consumed_minor: string;
           cap_minor: string;
         }>(
-          `SELECT owner_id, status, consumed_minor::text, cap_minor::text
+          `SELECT id, owner_id, status, consumed_minor::text, cap_minor::text
            FROM earmark_paypal.mandates
            WHERE agent_id = $1
            ORDER BY created_at DESC
@@ -215,12 +216,13 @@ export async function POST(request: Request) {
           [agentAddress],
         )
       : await pool.query<{
+          id: string;
           owner_id: string;
           status: string;
           consumed_minor: string;
           cap_minor: string;
         }>(
-          `SELECT m.owner_id, m.status, m.consumed_minor::text, m.cap_minor::text
+          `SELECT m.id, m.owner_id, m.status, m.consumed_minor::text, m.cap_minor::text
            FROM earmark_paypal.attempts a
            JOIN earmark_paypal.mandates m ON m.id = a.mandate_id
            WHERE a.concordium_tx_hash IS NOT NULL
@@ -261,6 +263,20 @@ export async function POST(request: Request) {
            WHERE agent_id = $1 AND status = 'ACTIVE'`,
           [policyAgentId],
         );
+        await pool.query(
+          `INSERT INTO earmark_paypal.audit (mandate_id, attempt_id, action, detail)
+           VALUES ($1, NULL, 'EARMARK_DEFUNDED', $2)`,
+          [
+            existing?.id ?? null,
+            JSON.stringify({
+              amountMinor: amountMicroCcd.toString(),
+              capMinor: "0",
+              concordiumAgentId,
+              ...(txHash ? { txHash } : {}),
+              ...(walletAddress ? { walletAddress } : {}),
+            }),
+          ],
+        );
         return Response.json(
           {
             ok: true,
@@ -274,6 +290,7 @@ export async function POST(request: Request) {
       }
 
       const now = Date.now();
+      const newMandateId = randomUUID();
       const ownerId =
         existing?.owner_id || `concordium-owner-${policyAgentId.slice(0, 12)}`;
       const perTransactionMinor =
@@ -288,7 +305,7 @@ export async function POST(request: Request) {
          VALUES ($1, $2, $3, 'USD', $4, $5, 0, 0, 'ACTIVE', $6, $7)
          RETURNING consumed_minor::text, cap_minor::text`,
         [
-          randomUUID(),
+          newMandateId,
           ownerId,
           policyAgentId,
           newCapMinor.toString(),
@@ -305,6 +322,21 @@ export async function POST(request: Request) {
           { status: 500, headers: { "Cache-Control": "no-store" } },
         );
       }
+
+      await pool.query(
+        `INSERT INTO earmark_paypal.audit (mandate_id, attempt_id, action, detail)
+         VALUES ($1, NULL, 'EARMARK_DEFUNDED', $2)`,
+        [
+          newMandateId,
+          JSON.stringify({
+            amountMinor: amountMicroCcd.toString(),
+            capMinor: row.cap_minor,
+            concordiumAgentId,
+            ...(txHash ? { txHash } : {}),
+            ...(walletAddress ? { walletAddress } : {}),
+          }),
+        ],
+      );
 
       const availableAllowanceMicroCcd = computeAvailableAllowance(
         row.cap_minor,
@@ -334,6 +366,7 @@ export async function POST(request: Request) {
     // forbids modifying cap_minor on existing rows, so funding appends a new ACTIVE
     // mandate carrying forward currentAvailable + amountMicroCcd.
     const now = Date.now();
+    const newMandateId = randomUUID();
     const ownerId =
       existing?.owner_id || `concordium-owner-${policyAgentId.slice(0, 12)}`;
     const perTransactionMinor =
@@ -348,7 +381,7 @@ export async function POST(request: Request) {
        VALUES ($1, $2, $3, 'USD', $4, $5, 0, 0, 'ACTIVE', $6, $7)
        RETURNING consumed_minor::text, cap_minor::text`,
       [
-        randomUUID(),
+        newMandateId,
         ownerId,
         policyAgentId,
         newCapMinor.toString(),
@@ -365,6 +398,21 @@ export async function POST(request: Request) {
         { status: 500, headers: { "Cache-Control": "no-store" } },
       );
     }
+
+    await pool.query(
+      `INSERT INTO earmark_paypal.audit (mandate_id, attempt_id, action, detail)
+       VALUES ($1, NULL, 'EARMARK_FUNDED', $2)`,
+      [
+        newMandateId,
+        JSON.stringify({
+          amountMinor: amountMicroCcd.toString(),
+          capMinor: row.cap_minor,
+          concordiumAgentId,
+          ...(txHash ? { txHash } : {}),
+          ...(walletAddress ? { walletAddress } : {}),
+        }),
+      ],
+    );
 
     const consumedMinor = row.consumed_minor;
     const capMinor = row.cap_minor;

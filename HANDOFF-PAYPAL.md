@@ -9658,3 +9658,26 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/lib/concordium.ts web/src/app/api/concordium/balance/route.ts web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
 - `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).
+
+### 2026-11-27 — Unified Concordium Activity Ledger (`/activity`) and fund/defund audit persistence
+
+Request: Record all `Fund Earmark` and `Defund Earmark` executions without schema changes or `consumed_minor` inflation, unify all Concordium ledger events (`x402 Settlement`, `Funded Earmark`, `Defunded Earmark`, `Blocked`) including historical `earmark_paypal.mandates` fund/defund rows on `/activity`, and refresh the console audit feed after fund/defund.
+
+Changes:
+- `web/src/app/api/concordium/balance/route.ts`:
+  - Persisted append-only `'EARMARK_FUNDED'` and `'EARMARK_DEFUNDED'` rows into `earmark_paypal.audit` (with JSON `detail` containing `amountMinor`, `capMinor`, `concordiumAgentId`, optional `txHash`, and optional `walletAddress`) on every `POST /api/concordium/balance` execution, passing `audit_append_only`, `protect_mandate()`, and `check_ledger()` cleanly.
+- `web/src/app/activity/page.tsx`:
+  - Converted `/activity` into a `force-dynamic` Server Component querying `earmark_paypal.attempts`, `earmark_paypal.audit`, and `earmark_paypal.mandates` directly from Neon PostgreSQL.
+  - Unified `x402 Settlement` / `Blocked` attempts, explicit `EARMARK_FUNDED` / `EARMARK_DEFUNDED` audit rows, and historical `earmark_paypal.mandates` allowance transitions (deduplicated by `mandate_id` and `txHash`) in reverse chronological order.
+  - Rendered event type badges (`x402 Settlement`, `Funded Earmark`, `Defunded Earmark`, `Blocked`), formatted CCD + microCCD amounts, UTC timestamps, `concordium_agent_id`, and clickable `testnet.ccdexplorer.io` transaction links whenever `txHash` is recorded.
+- `web/src/components/paypal-agent-console.tsx`:
+  - Called `refreshAudit()` after `handleFundEarmark()` and `handleDefundEarmark()` succeed so both the on-page audit feed and balances refresh immediately.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- Live Neon verification (`next start -H 127.0.0.1 -p 3097`):
+  - `GET /activity` before: HTTP `200`, rendered historical `x402 Settlement`, `Funded Earmark`, `Defunded Earmark`, and `testnet.ccdexplorer.io/transaction/` links.
+  - Balanced `POST /api/concordium/balance` (`+1000000` fund -> `101000000`, then `-1000000` defund -> `100000000`): both HTTP `200`, zero trigger errors; subsequent `GET /activity` reflected both new events cleanly.
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/app/api/concordium/balance/route.ts web/src/app/activity/page.tsx web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, `ƒ /activity` built cleanly).

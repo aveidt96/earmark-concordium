@@ -235,7 +235,7 @@ function PurchasingConversation({
           ? `Funded +${label} CCD (${shortConcordium(txHash)}).`
           : `Allotted +${label} CCD to Earmark Balance.`,
       );
-      refreshBalance(walletAddress);
+      refreshAudit();
     } catch {
       setWalletNote("Funding cancelled or failed.");
     } finally {
@@ -308,7 +308,7 @@ function PurchasingConversation({
           ? `Defunded -${label} CCD (${shortConcordium(updated.txHash)}).`
           : `Defunded -${label} CCD from Earmark Balance.`,
       );
-      refreshBalance(walletAddress);
+      refreshAudit();
     } catch {
       setWalletNote("Defund cancelled or failed.");
     } finally {
