@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import {
   connectConcordiumWallet,
   detectConnectedConcordiumAccount,
+  fetchConcordiumBalance,
   formatCcdFromMicro,
 } from "../lib/concordium-wallet";
 import { shortConcordium } from "./concordium-settle";
@@ -16,9 +17,8 @@ import { ThemeSelector, useTheme } from "./theme-provider";
 const links = [
   ["Checkout", "/"],
   ["Mandates", "/mandates"],
-  ["Policies", "/security"],
+  ["Policies", "/"],
   ["Activity", "/activity"],
-  ["Purchases", "/payments"],
 ] as const;
 
 export function PublicPayPalNavigation() {
@@ -39,11 +39,15 @@ export function PublicPayPalNavigation() {
       <nav className="nav-links" aria-label="Main navigation">
         {links.map(([label, href]) => (
           <Link
-            key={href}
+            key={label}
             href={href}
-            className={pathname === href ? "active" : undefined}
+            className={
+              label !== "Policies" && pathname === href ? "active" : undefined
+            }
           >
-            {preference === "norway" && <NorwayNavIcon href={href} />}
+            {preference === "norway" && (
+              <NorwayNavIcon href={label === "Policies" ? "/security" : href} />
+            )}
             {label}
           </Link>
         ))}
@@ -442,6 +446,458 @@ export function ConcordiumActivityFeed({
           </div>
         )}
       </section>
+    </main>
+  );
+}
+
+export interface ConcordiumMandateRow {
+  id: string;
+  capMinor: string;
+  consumedMinor: string;
+  status: string;
+  createdAt: string;
+}
+
+function formatGroupedMicro(value: string): string {
+  return value.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+export function ConcordiumMandatesView({
+  concordiumAgentId,
+  agentAddress,
+  mandates,
+}: {
+  concordiumAgentId: string;
+  agentAddress: string;
+  mandates: ConcordiumMandateRow[];
+}) {
+  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const [walletBalanceMicro, setWalletBalanceMicro] = useState<string | null>(
+    null,
+  );
+  const [walletBusy, setWalletBusy] = useState(false);
+
+  useEffect(() => {
+    void detectConnectedConcordiumAccount().then((acct) => {
+      if (acct) {
+        setWalletAddress(acct);
+        void fetchConcordiumBalance(acct).then((snap) => {
+          if (snap?.userBalanceMicroCcd) {
+            setWalletBalanceMicro(snap.userBalanceMicroCcd);
+          }
+        });
+      }
+    });
+  }, []);
+
+  async function handleConnectWallet() {
+    setWalletBusy(true);
+    try {
+      const res = await connectConcordiumWallet();
+      if (res.account) {
+        setWalletAddress(res.account);
+        const snap = await fetchConcordiumBalance(res.account);
+        if (snap?.userBalanceMicroCcd) {
+          setWalletBalanceMicro(snap.userBalanceMicroCcd);
+        }
+      }
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  const primary = mandates[0] ?? null;
+  const priorEpochs = mandates.slice(1);
+  const primaryCap = primary ? BigInt(primary.capMinor) : 0n;
+  const primaryConsumed = primary ? BigInt(primary.consumedMinor) : 0n;
+  const primaryClosed = !primary || primary.status === "CLOSED";
+  const primaryAvailable = primaryClosed
+    ? 0n
+    : primaryCap > primaryConsumed
+      ? primaryCap - primaryConsumed
+      : 0n;
+  const remainingPct =
+    primaryClosed || primaryCap <= 0n
+      ? 0
+      : Number((primaryAvailable * 10000n) / primaryCap) / 100;
+
+  return (
+    <main id="main" className="page-shell">
+      <header
+        className="page-heading"
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-start",
+          flexWrap: "wrap",
+          gap: "16px",
+        }}
+      >
+        <div style={{ minWidth: 0 }}>
+          <h1>Mandates</h1>
+          <p>
+            Append-only spending allowances enforced at the PostgreSQL trigger
+            layer.
+          </p>
+        </div>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-end",
+            gap: "8px",
+          }}
+        >
+          <span
+            className="badge success"
+            style={{
+              background: "#fff",
+              border: "1px solid #e4e6e0",
+              padding: "8px 14px",
+              fontSize: "13px",
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span
+              className="status-dot"
+              style={{ background: "#0e8f6a" }}
+              aria-hidden="true"
+            />
+            {concordiumAgentId
+              ? `Verified by Concordium (CIS-8004) · ${shortConcordium(concordiumAgentId, 10, 6)}`
+              : "Verified by Concordium (CIS-8004)"}
+          </span>
+          <button
+            type="button"
+            disabled={walletBusy}
+            onClick={() => {
+              if (!walletAddress) void handleConnectWallet();
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "8px",
+              background: "#fff",
+              border: "1px solid #e4e6e0",
+              borderRadius: "999px",
+              padding: "8px 14px",
+              fontSize: "13px",
+              fontWeight: 500,
+              color: "#11161c",
+              cursor: walletAddress
+                ? "default"
+                : walletBusy
+                  ? "not-allowed"
+                  : "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {walletAddress ? (
+              <>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: "8px",
+                    height: "8px",
+                    borderRadius: "999px",
+                    background: "#0e8f6a",
+                    display: "inline-block",
+                  }}
+                />
+                <span>
+                  {walletBalanceMicro
+                    ? formatCcdFromMicro(walletBalanceMicro)
+                    : "Connected"}
+                </span>
+                <span
+                  style={{
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "12px",
+                    color: "#5b6470",
+                  }}
+                >
+                  · {shortConcordium(walletAddress, 6, 4)}
+                </span>
+              </>
+            ) : (
+              <>
+                <Icon name="wallet" />
+                <span>{walletBusy ? "Connecting…" : "Connect Wallet"}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </header>
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+          gap: "20px",
+          alignItems: "start",
+        }}
+      >
+        <div style={{ display: "grid", gap: "16px", gridColumn: "span 1" }}>
+          <section
+            aria-label="Active Concordium x402 Allowance"
+            style={{
+              background: "#fff",
+              border: "1px solid #e4e6e0",
+              borderRadius: "20px",
+              padding: "22px 24px",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "10px",
+              }}
+            >
+              <h2 style={{ margin: 0, fontSize: "18px", color: "#11161c" }}>
+                Active Concordium x402 Allowance
+              </h2>
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  borderRadius: "999px",
+                  padding: "5px 12px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  background:
+                    !primaryClosed && primaryAvailable > 0n
+                      ? "#DDF3EA"
+                      : "#f3f4f1",
+                  color:
+                    !primaryClosed && primaryAvailable > 0n
+                      ? "#0B6B4F"
+                      : "#5b6470",
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: "7px",
+                    height: "7px",
+                    borderRadius: "999px",
+                    background:
+                      !primaryClosed && primaryAvailable > 0n
+                        ? "#0e8f6a"
+                        : "#9aa3af",
+                    display: "inline-block",
+                  }}
+                />
+                {!primaryClosed && primaryAvailable > 0n
+                  ? "ACTIVE · Trigger Protected"
+                  : "CLOSED · 0 CCD"}
+              </span>
+            </div>
+
+            <p
+              style={{
+                margin: "8px 0 18px",
+                fontFamily: "var(--font-mono)",
+                fontSize: "12.5px",
+                color: "#5b6470",
+              }}
+            >
+              Agent:{" "}
+              {concordiumAgentId
+                ? shortConcordium(concordiumAgentId, 10, 6)
+                : "Not configured"}{" "}
+              · Account:{" "}
+              {agentAddress
+                ? shortConcordium(agentAddress, 6, 4)
+                : "Not configured"}
+            </p>
+
+            <div
+              role="progressbar"
+              aria-label="Remaining Earmark allowance"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(remainingPct)}
+              style={{
+                height: "10px",
+                borderRadius: "999px",
+                background: "#EEF0EA",
+                overflow: "hidden",
+                marginBottom: "18px",
+              }}
+            >
+              <div
+                style={{
+                  width: `${Math.max(0, Math.min(100, remainingPct))}%`,
+                  height: "100%",
+                  borderRadius: "999px",
+                  background: "#0D131A",
+                }}
+              />
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                gap: "12px",
+              }}
+            >
+              <div>
+                <div
+                  style={{
+                    fontSize: "12.5px",
+                    color: "#5b6470",
+                    marginBottom: "4px",
+                  }}
+                >
+                  Allotted Cap
+                </div>
+                <strong
+                  style={{
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "16px",
+                    color: "#11161c",
+                  }}
+                >
+                  {formatCcdFromMicro(primaryCap.toString())}
+                </strong>
+              </div>
+              <div>
+                <div
+                  style={{
+                    fontSize: "12.5px",
+                    color: "#5b6470",
+                    marginBottom: "4px",
+                  }}
+                >
+                  Consumed (x402)
+                </div>
+                <strong
+                  style={{
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "16px",
+                    color: "#11161c",
+                  }}
+                >
+                  {formatCcdFromMicro(primaryConsumed.toString())}
+                </strong>
+              </div>
+              <div>
+                <div
+                  style={{
+                    fontSize: "12.5px",
+                    color: "#5b6470",
+                    marginBottom: "4px",
+                  }}
+                >
+                  Available Earmark
+                </div>
+                <strong
+                  style={{
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "16px",
+                    color: "#0B6B4F",
+                  }}
+                >
+                  {formatCcdFromMicro(primaryAvailable.toString())}
+                </strong>
+              </div>
+            </div>
+          </section>
+
+          {priorEpochs.map((row) => (
+            <article
+              key={row.id}
+              style={{
+                background: "#fff",
+                border: "1px solid #e4e6e0",
+                borderRadius: "18px",
+                padding: "18px 22px",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "10px",
+                }}
+              >
+                <h3
+                  style={{
+                    margin: 0,
+                    fontSize: "15.5px",
+                    fontWeight: 600,
+                    color: "#11161c",
+                  }}
+                >
+                  Prior Epoch Mandate (#{shortConcordium(row.id, 8, 4)})
+                </h3>
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    borderRadius: "999px",
+                    padding: "4px 10px",
+                    fontSize: "11px",
+                    fontWeight: 600,
+                    letterSpacing: "0.04em",
+                    fontFamily: "var(--font-mono)",
+                    background: "#f3f4f1",
+                    color: "#5b6470",
+                  }}
+                >
+                  {row.status === "CLOSED" ? "CLOSED" : "SUPERSEDED"}
+                </span>
+              </div>
+              <p
+                style={{
+                  margin: "8px 0 0",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: "12.5px",
+                  color: "#5b6470",
+                }}
+              >
+                Cap: {formatCcdFromMicro(row.capMinor)} (
+                {formatGroupedMicro(row.capMinor)} microCCD) · Consumed:{" "}
+                {formatGroupedMicro(row.consumedMinor)} microCCD
+              </p>
+            </article>
+          ))}
+        </div>
+
+        <aside
+          aria-label="How Append-Only Funding Works"
+          style={{
+            background: "#fff",
+            border: "1px solid #e4e6e0",
+            borderRadius: "20px",
+            padding: "22px 24px",
+          }}
+        >
+          <h2 style={{ margin: "0 0 12px", fontSize: "17px", color: "#11161c" }}>
+            How Append-Only Funding Works
+          </h2>
+          <p
+            style={{
+              margin: 0,
+              fontSize: "14px",
+              lineHeight: 1.6,
+              color: "#5b6470",
+            }}
+          >
+            In-place <code>UPDATE</code> queries on <code>cap_minor</code> are
+            rejected by <code>earmark_paypal.protect_mandate()</code>. Funding
+            or defunding appends a new <code>ACTIVE</code> mandate row carrying
+            forward the exact verified balance delta.
+          </p>
+        </aside>
+      </div>
     </main>
   );
 }

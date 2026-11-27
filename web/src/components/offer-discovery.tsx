@@ -148,10 +148,12 @@ export function OfferDiscovery({
   result,
   researchBudgetMinor = null,
   onSettled,
+  onBlocked,
 }: {
   result: OfferDiscoveryResult;
   researchBudgetMinor?: number | null;
   onSettled?: () => void;
+  onBlocked?: (errorCode: string, amountMinor: string) => void;
 }) {
   const [concordiumAgentId, setConcordiumAgentId] = useState("");
   useEffect(() => {
@@ -610,6 +612,7 @@ export function OfferDiscovery({
                 <ConcordiumSettleControl
                   amountMinor={offer.concordiumX402.amountMicroCcd}
                   {...(onSettled ? { onSettled } : {})}
+                  {...(onBlocked ? { onBlocked } : {})}
                 />
               ) : (
                 <p className="micro">

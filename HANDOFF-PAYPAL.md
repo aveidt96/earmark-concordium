@@ -9729,3 +9729,39 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/app/activity/page.tsx web/src/components/public-paypal-pages.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
 - `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly; Next.js `16.4.3` skipped per user instruction).
+
+### 2026-11-27 — Concordium desktop redesign proposal & standalone HTML preview
+
+Request: Review the 4 uploaded Earmark desktop screen mockups (`Agent checkout`, `Blocked: prompt injection`, `Mandates`, `Activity and escrow`), propose how to adapt them to Concordium's brand likeness, and generate a standalone HTML preview depicting the redesign.
+
+Changes:
+- Added `concordium-redesign-preview.html`: standalone, zero-dependency HTML/CSS/JS preview depicting all 4 desktop screens adapted to Concordium's visual identity (`#2667FF` Trust Blue, `#1B2735` Foundation Gray, `#F4F7FB` Alpine Canvas with subtle dot-grid motif, `Plus Jakarta Sans` + `Inter` + `JetBrains Mono`) and Concordium-native x402 / `CIS-8004` / `CCD` / Hybrid Privacy Gate workflows. Includes an interactive view filter (`All 4 Boards` or individual screens) and a `Connected / Disconnected` wallet toggle to preview the Hybrid Privacy Gate on `/activity` and the wallet popover on `Agent checkout`.
+- `HANDOFF-PAYPAL.md`: recorded this addition.
+
+Checks:
+- No application source, dependencies, or database schema were modified; build/tests were not re-run. No commit or push was performed.
+
+### 2026-11-27 — Dynamic Policy Checks, Live `/mandates` Page, and Nav Cleanup (with Rollback Checkpoint)
+
+Request: Create a full git rollback checkpoint before editing, then implement four targeted UI/navigation updates: (1) dynamic 4-check `Policy checks` card on `/` Checkout, (2) live Neon-backed `/mandates` page with active allowance progress bar, prior epoch cards, and append-only funding explainer, (3) route `Policies` nav links directly to `/`, and (4) remove the `Purchases` navigation link.
+
+Rollback checkpoint (created and pushed to `origin` before edits):
+- Base `HEAD`: `29138dd9b3f0023979d6037d7e453eb2a980b6cb`
+- Annotated tag: `checkpoint-pre-ui-v2`
+- Backup branch: `backup/pre-ui-v2`
+- Instant rollback command: `git reset --hard checkpoint-pre-ui-v2`
+
+Changes:
+- `web/src/components/concordium-settle.tsx`, `web/src/components/offer-discovery.tsx`, `web/src/components/purchasing-chat.tsx`: wired optional `onBlocked` and `onDiscovery` callbacks so offer amounts and blocked x402 settlement verdicts flow immediately to the Checkout `Policy checks` card.
+- `web/src/components/paypal-agent-console.tsx`: updated the `publicResearch` `Policy checks` card on `/` to render live `PASSED` (`#DDF3EA`/`#0B6B4F`) or `BLOCKED` (`#FFEBE9`/`#B3261E`) status, `<passedCount>/4 checks passed`, and four reactive rows (`CIS-8004 agent active` / `AGENT_OK` or `AGENT_MISSING`, `Earmark cap check` / `CAP_OK` or `OVER_CAP`, `Merchant allowlist` / `MERCHANT_OK` or `DENIED`, `Gas fee sponsored` / `GAS_FREE`).
+- `web/src/app/mandates/page.tsx`: converted `/mandates` to a `force-dynamic` Server Component querying `earmark_paypal.mandates` from Neon PostgreSQL (`ORDER BY created_at DESC LIMIT 25`).
+- `web/src/components/public-paypal-pages.tsx`:
+  - Added `ConcordiumMandatesView` rendering the two-column Norway warm-stone `/mandates` view (header with `Verified by Concordium (CIS-8004)` + live Wallet pill, left-column `Active Concordium x402 Allowance` card with remaining allowance progress bar and 3-column CCD stats + `Prior Epoch Mandate` cards, right-column `How Append-Only Funding Works` card).
+  - Updated `PublicPayPalNavigation` links to remove `Purchases` and point `Policies` to `/`.
+- `web/src/components/navigation.tsx`: updated Norway nav links to remove `Purchases` and point `Policies` to `/`.
+- `HANDOFF-PAYPAL.md`: recorded these changes and rollback checkpoint details.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/concordium-settle.tsx web/src/components/offer-discovery.tsx web/src/components/purchasing-chat.tsx web/src/components/paypal-agent-console.tsx web/src/components/public-paypal-pages.tsx web/src/components/navigation.tsx web/src/app/mandates/page.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 3 pre-existing infos).
+- `npm run build --workspace @flint/web`: passed on retry (`exit code 0`, `ƒ /mandates` dynamic route built cleanly; Next.js `16.4.3` security upgrade skipped per user instruction).

@@ -39,9 +39,8 @@ export function Navigation() {
             ? [
                 ["Checkout", "/"],
                 ["Mandates", "/mandates"],
-                ["Policies", "/security"],
+                ["Policies", "/"],
                 ["Activity", "/activity"],
-                ["Purchases", "/payments"],
               ]
             : [
                 ["Workspace", "/"],
@@ -54,13 +53,18 @@ export function Navigation() {
               key={label}
               href={href ?? "/"}
               className={
-                path === href ||
-                (href !== "/" && path.startsWith(href ?? "never"))
+                label !== "Policies" &&
+                (path === href ||
+                  (href !== "/" && path.startsWith(href ?? "never")))
                   ? "active"
                   : ""
               }
             >
-              {norway && <NorwayNavIcon href={href ?? "/"} />}
+              {norway && (
+                <NorwayNavIcon
+                  href={label === "Policies" ? "/security" : (href ?? "/")}
+                />
+              )}
               {label}
             </Link>
           ))}

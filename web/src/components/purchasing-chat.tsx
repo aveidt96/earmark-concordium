@@ -113,11 +113,15 @@ const publicResearchExample =
 export function PurchasingChat({
   onEvaluation,
   onSettled,
+  onBlocked,
+  onDiscovery,
   judgeSandbox = false,
   publicResearch = false,
 }: {
   onEvaluation?: (result: PurchasingChatResult | null) => void;
   onSettled?: () => void;
+  onBlocked?: (errorCode: string, amountMinor: string) => void;
+  onDiscovery?: (result: OfferDiscoveryResult | null) => void;
   judgeSandbox?: boolean;
   publicResearch?: boolean;
 }) {
@@ -185,6 +189,7 @@ export function PurchasingChat({
     setError("");
     setResult(null);
     setDiscovery(null);
+    onDiscovery?.(null);
     setIncompleteComparison(null);
     onEvaluation?.(null);
     if (!login) {
@@ -318,8 +323,10 @@ export function PurchasingChat({
         if (!judgeSandbox)
           setLocalDiscoveryAvailable(body.localDiscoveryAvailable === true);
       } else {
-        if (researching) setDiscovery(body.discovery);
-        else {
+        if (researching) {
+          setDiscovery(body.discovery);
+          onDiscovery?.(body.discovery);
+        } else {
           setResult(body.evaluation);
           onEvaluation?.(body.evaluation);
         }
@@ -539,6 +546,7 @@ export function PurchasingChat({
             result={discovery}
             researchBudgetMinor={submittedBudget}
             {...(onSettled ? { onSettled } : {})}
+            {...(onBlocked ? { onBlocked } : {})}
           />
         )}
         {result && (

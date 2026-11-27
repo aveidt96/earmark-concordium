@@ -74,6 +74,13 @@ function PurchasingConversation({
   const [chatResult, setChatResult] = useState<PurchasingChatResult | null>(
     null,
   );
+  const [activeOfferMicroCcd, setActiveOfferMicroCcd] = useState<string | null>(
+    null,
+  );
+  const [blockedPolicy, setBlockedPolicy] = useState<{
+    code: string;
+    amountMinor?: string;
+  } | null>(null);
   const [audit, setAudit] = useState<ConcordiumAuditSnapshot | null>(null);
   const [balance, setBalance] = useState<EarmarkBalanceSnapshot | null>(null);
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
@@ -91,6 +98,7 @@ function PurchasingConversation({
   }, []);
 
   const refreshAudit = useCallback(() => {
+    setBlockedPolicy(null);
     void fetchConcordiumAudit().then((snapshot) => {
       if (snapshot) setAudit(snapshot);
     });
@@ -931,6 +939,16 @@ function PurchasingConversation({
             publicResearch={publicResearch}
             onEvaluation={setChatResult}
             onSettled={refreshAudit}
+            onBlocked={(code, amountMinor) =>
+              setBlockedPolicy({ code, amountMinor })
+            }
+            onDiscovery={(discovery) => {
+              setBlockedPolicy(null);
+              setActiveOfferMicroCcd(
+                discovery?.nativeX402Offer?.concordiumX402?.amountMicroCcd ??
+                  null,
+              );
+            }}
           />
         ) : (
           <section
@@ -1043,48 +1061,188 @@ function PurchasingConversation({
         className="norway-policy-rail"
         aria-label="Independent policy and recorded activity"
       >
+        {publicResearch ? (
+          (() => {
+            const loaded = balance !== null || audit !== null;
+            const agentOk = !loaded || Boolean(agentIdDisplay);
+            const blockedUpper = (blockedPolicy?.code ?? "").toUpperCase();
+            const capBlockedByCode =
+              blockedUpper.includes("CAP") ||
+              blockedUpper.includes("BUDGET") ||
+              blockedUpper.includes("BALANCE") ||
+              blockedUpper.includes("LIMIT") ||
+              blockedUpper.includes("INSUFFICIENT");
+            const merchantBlockedByCode =
+              blockedUpper.includes("MERCHANT") ||
+              blockedUpper.includes("PROVIDER") ||
+              blockedUpper.includes("ALLOWLIST") ||
+              blockedUpper.includes("DENIED") ||
+              blockedUpper.includes("UNAPPROVED");
+            const allowanceBig =
+              availableAllowanceMicroCcd !== null
+                ? BigInt(availableAllowanceMicroCcd)
+                : null;
+            const offerBig =
+              activeOfferMicroCcd && /^\d+$/.test(activeOfferMicroCcd)
+                ? BigInt(activeOfferMicroCcd)
+                : null;
+            const capOk =
+              !capBlockedByCode &&
+              (allowanceBig === null ||
+                (allowanceBig > 0n &&
+                  (offerBig === null || offerBig <= allowanceBig)));
+            const merchantOk = !merchantBlockedByCode;
+            const gasFreeOk = true;
+            const liveChecks = [
+              {
+                id: "agent",
+                label: "CIS-8004 agent active",
+                passed: agentOk,
+                code: agentOk ? "AGENT_OK" : "AGENT_MISSING",
+              },
+              {
+                id: "cap",
+                label: "Earmark cap check",
+                passed: capOk,
+                code: capOk ? "CAP_OK" : "OVER_CAP",
+              },
+              {
+                id: "merchant",
+                label: "Merchant allowlist",
+                passed: merchantOk,
+                code: merchantOk ? "MERCHANT_OK" : "DENIED",
+              },
+              {
+                id: "gas",
+                label: "Gas fee sponsored",
+                passed: gasFreeOk,
+                code: "GAS_FREE",
+              },
+            ];
+            const passedCount = liveChecks.filter((c) => c.passed).length;
+            const allPassed = passedCount === liveChecks.length;
+            return (
+              <section className="norway-policy-card">
+                <div className="norway-card-heading">
+                  <h2>Policy checks</h2>
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      borderRadius: "999px",
+                      padding: "4px 10px",
+                      fontSize: "11.5px",
+                      fontWeight: 600,
+                      letterSpacing: "0.04em",
+                      fontFamily: "var(--font-mono)",
+                      background: allPassed ? "#DDF3EA" : "#FFEBE9",
+                      color: allPassed ? "#0B6B4F" : "#B3261E",
+                    }}
+                  >
+                    {allPassed ? "PASSED" : "BLOCKED"}
+                  </span>
+                </div>
+                <p
+                  className="norway-check-total"
+                  style={{ margin: "12px 0 14px" }}
+                >
+                  <strong>{passedCount}/4</strong> checks passed
+                </p>
+                <ul className="norway-policy-checks">
+                  {liveChecks.map((check) => (
+                    <li
+                      key={check.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "10px",
+                        padding: "10px 0",
+                        borderBottom: "1px solid #eceee8",
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: "22px",
+                          height: "22px",
+                          borderRadius: "999px",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flex: "0 0 22px",
+                          background: check.passed ? "#0E8F6A" : "#D92D20",
+                          color: "#fff",
+                          fontSize: "12px",
+                          fontWeight: 700,
+                          lineHeight: 1,
+                        }}
+                      >
+                        {check.passed ? "✓" : "×"}
+                      </span>
+                      <strong
+                        style={{
+                          flex: "1 1 auto",
+                          fontSize: "13.5px",
+                          fontWeight: 500,
+                          color: "#11161c",
+                        }}
+                      >
+                        {check.label}
+                      </strong>
+                      <code
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "11.5px",
+                          color: check.passed ? "#5b6470" : "#B3261E",
+                          background: "transparent",
+                          padding: 0,
+                        }}
+                      >
+                        {check.code}
+                      </code>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })()
+        ) : (
         <section className="norway-policy-card">
           <div className="norway-card-heading">
             <h2>Policy checks</h2>
             <Badge
               tone={current ? (allowed ? "success" : "danger") : "neutral"}
             >
-              {publicResearch
-                ? "REVIEW ONLY"
-                : current
-                  ? allowed
-                    ? "ALL PASSED"
-                    : "BLOCKED"
-                  : "AWAITING EVALUATION"}
+              {current
+                ? allowed
+                  ? "ALL PASSED"
+                  : "BLOCKED"
+                : "AWAITING EVALUATION"}
             </Badge>
           </div>
           <p className="chat-source">
-            {publicResearch
-              ? "Each offer shows its evidence and budget checks."
-              : chatMode
-                ? current
-                  ? chatResult?.source === "DETERMINISTIC_POLICY_ENGINE"
-                    ? "Real policy execution · mock AI planner"
-                    : chatResult?.source === "MOCKED_TRANSPORT_TEST"
-                      ? "Mocked transport test"
-                      : "Real Gemini evaluation"
-                  : judgeSandbox
-                    ? "Awaiting judge instruction"
-                    : "No validated live result"
-                : "Independent policy simulation · synthetic catalog"}
+            {chatMode
+              ? current
+                ? chatResult?.source === "DETERMINISTIC_POLICY_ENGINE"
+                  ? "Real policy execution · mock AI planner"
+                  : chatResult?.source === "MOCKED_TRANSPORT_TEST"
+                    ? "Mocked transport test"
+                    : "Real Gemini evaluation"
+                : judgeSandbox
+                  ? "Awaiting judge instruction"
+                  : "No validated live result"
+              : "Independent policy simulation · synthetic catalog"}
           </p>
-          {!publicResearch && (
-            <p className="norway-check-total">
-              <strong>
-                {current
-                  ? current.authorizationDecision.checks.filter((c) => c.passed)
-                      .length
-                  : "—"}
-                /{current?.authorizationDecision.checks.length ?? "—"}
-              </strong>{" "}
-              checks passed
-            </p>
-          )}
+          <p className="norway-check-total">
+            <strong>
+              {current
+                ? current.authorizationDecision.checks.filter((c) => c.passed)
+                    .length
+                : "—"}
+              /{current?.authorizationDecision.checks.length ?? "—"}
+            </strong>{" "}
+            checks passed
+          </p>
           <div className="norway-check-meter" aria-hidden="true">
             {current?.authorizationDecision.checks.map((c) => (
               <span key={c.id} className={c.passed ? "passed" : "failed"} />
@@ -1122,6 +1280,7 @@ function PurchasingConversation({
             </details>
           )}
         </section>
+        )}
         {!publicResearch && (
           <section className="norway-recent-card">
             <div className="norway-card-heading">

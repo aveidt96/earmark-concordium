@@ -71,10 +71,12 @@ export function ConcordiumSettleControl({
   amountMinor = "1000",
   capMinor = "1000000",
   onSettled,
+  onBlocked,
 }: {
   amountMinor?: string;
   capMinor?: string;
   onSettled?: () => void;
+  onBlocked?: (errorCode: string, amountMinor: string) => void;
 }) {
   const [phase, setPhase] = useState<
     "idle" | "checking" | "settling" | "settled" | "blocked"
@@ -109,8 +111,10 @@ export function ConcordiumSettleControl({
         error?: string;
       };
       if (!res.ok || !body.ok || !body.txHash || !body.explorerUrl) {
+        const errCode = body.error || `SETTLE_FAILED_${res.status}`;
         setPhase("blocked");
-        setError(body.error || `SETTLE_FAILED_${res.status}`);
+        setError(errCode);
+        onBlocked?.(errCode, amountMinor);
         return;
       }
       setReceipt({
