@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import { isRelevantPurchasingSource } from "../lib/research-relevance";
 import { useEffect, useId, useRef, useState } from "react";
 import type { PurchasingChatResult } from "../lib/paypal-agent";
@@ -342,16 +343,29 @@ export function PurchasingChat({
       }
     >
       <header className="norway-card-heading">
-        <span className="norway-agent-avatar" aria-hidden="true">
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 20 20"
-            fill="#fff"
-            aria-hidden="true"
-          >
-            <path d="M10 2l1.8 5.2L17 9l-5.2 1.8L10 16l-1.8-5.2L3 9l5.2-1.8z" />
-          </svg>
+        <span
+          aria-hidden="true"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: "32px",
+            height: "32px",
+            flex: "0 0 32px",
+          }}
+        >
+          <Image
+            src="/brand/earmark-crystal.png"
+            alt=""
+            width={32}
+            height={32}
+            style={{
+              width: "32px",
+              height: "32px",
+              objectFit: "cover",
+              mixBlendMode: "multiply",
+            }}
+          />
         </span>
         <h3>
           {publicResearch

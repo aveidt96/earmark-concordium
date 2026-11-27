@@ -9696,3 +9696,17 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/components/theme-provider.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
 - `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).
+
+### 2026-11-27 — Replace blue sparkle avatar with Earmark crystal logo mark
+
+Request: Replace the blue circular sparkle icon next to `"Earmark AI"` with Earmark's own brand logo already in the codebase (`/brand/earmark-crystal.png`), with no new packages, files, or assets.
+
+Changes:
+- `web/src/components/purchasing-chat.tsx`: replaced the `.norway-agent-avatar` blue sparkle `<svg>` next to `"Earmark AI"` with `<Image src="/brand/earmark-crystal.png" alt="" width={32} height={32} />` (`32px × 32px`, `objectFit: "cover"`, `mixBlendMode: "multiply"`), matching the navbar brand mark.
+- `web/src/components/paypal-agent-console.tsx`: replaced the matching `.norway-agent-avatar` blue sparkle `<svg>` in the policy-simulation chat header with the same `32px × 32px` `/brand/earmark-crystal.png` logo mark.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/purchasing-chat.tsx web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).
