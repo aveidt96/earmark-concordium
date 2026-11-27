@@ -9681,3 +9681,18 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/app/api/concordium/balance/route.ts web/src/app/activity/page.tsx web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
 - `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, `ƒ /activity` built cleanly).
+
+### 2026-11-27 — Lock Appearance theme to Norway and remove theme dropdown
+
+Request: Remove the ability to switch away from the `Norway` theme by removing other theme options from the dropdown (`Classic Light`) and displaying static `Norway`.
+
+Changes:
+- `web/src/components/theme-provider.tsx`:
+  - Locked `ThemeProvider` to `LOCKED_THEME = "norway"` (persisting `"norway"` on `document.documentElement.dataset.theme` and `localStorage`).
+  - Replaced the `<select>` dropdown (`Norway` / `Classic Light`) in `ThemeSelector` with a static, non-interactive `Norway` pill styled with Earmark's white surface and subtle stone border.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/theme-provider.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).
