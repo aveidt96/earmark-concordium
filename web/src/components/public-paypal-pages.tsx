@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Brand, Panel } from "./glass";
+import { useEffect, useState } from "react";
+import {
+  connectConcordiumWallet,
+  detectConnectedConcordiumAccount,
+  formatCcdFromMicro,
+} from "../lib/concordium-wallet";
+import { shortConcordium } from "./concordium-settle";
+import { Brand, Icon, Panel } from "./glass";
 import { PayPalResearchConsole } from "./paypal-agent-console";
 import { ThemeSelector, useTheme } from "./theme-provider";
 
@@ -128,5 +135,313 @@ export function NorwayNavIcon({ href }: { href: string }) {
         />
       )}
     </svg>
+  );
+}
+
+export interface ConcordiumActivityEvent {
+  id: string;
+  type: "x402 Settlement" | "Funded Earmark" | "Defunded Earmark" | "Blocked";
+  tone: "success" | "info" | "warning" | "danger";
+  amountMinor: string;
+  concordiumAgentId: string;
+  txHash?: string;
+  explorerUrl?: string;
+  createdAt: string;
+  detail?: string;
+  walletAddress?: string;
+}
+
+function formatActivityTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return `${date.toISOString().replace("T", " ").slice(0, 19)} UTC`;
+}
+
+export function ConcordiumActivityFeed({
+  concordiumAgentId,
+  events,
+}: {
+  concordiumAgentId: string;
+  events: ConcordiumActivityEvent[];
+}) {
+  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [walletNote, setWalletNote] = useState("");
+
+  useEffect(() => {
+    void detectConnectedConcordiumAccount().then((acct) => {
+      if (acct) setWalletAddress(acct);
+    });
+  }, []);
+
+  async function handleConnectWallet() {
+    setWalletBusy(true);
+    setWalletNote("");
+    try {
+      const res = await connectConcordiumWallet();
+      if (!res.installed) {
+        setWalletNote("Install Concordium Wallet for Web to connect.");
+        return;
+      }
+      if (!res.account) {
+        setWalletNote("Wallet connection declined.");
+        return;
+      }
+      setWalletAddress(res.account);
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  const visibleEvents = events.filter((event) => {
+    const isPersonal =
+      event.type === "Funded Earmark" || event.type === "Defunded Earmark";
+    if (!isPersonal) return true;
+    if (!walletAddress) return false;
+    return !event.walletAddress || event.walletAddress === walletAddress;
+  });
+
+  return (
+    <main id="main" className="page-shell">
+      <header className="page-heading">
+        <div>
+          <h1>Activity</h1>
+          <p>
+            Concordium x402 settlements, Earmark funding and defunding, and
+            policy blocks.
+          </p>
+        </div>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "10px",
+          }}
+        >
+          {concordiumAgentId ? (
+            <span
+              className="badge success"
+              style={{
+                background: "#fff",
+                border: "1px solid #e4e6e0",
+                padding: "8px 14px",
+                fontSize: "13px",
+              }}
+            >
+              <span
+                className="status-dot"
+                style={{ background: "#0e8f6a" }}
+                aria-hidden="true"
+              />
+              CIS-8004 · {shortConcordium(concordiumAgentId, 10, 6)}
+            </span>
+          ) : null}
+          {walletAddress ? (
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                background: "#fff",
+                border: "1px solid #e4e6e0",
+                borderRadius: "999px",
+                padding: "8px 14px",
+                fontSize: "13px",
+                fontWeight: 500,
+                color: "#11161c",
+              }}
+            >
+              <Icon name="wallet" />
+              <span
+                aria-hidden="true"
+                style={{
+                  width: "8px",
+                  height: "8px",
+                  borderRadius: "999px",
+                  background: "#0e8f6a",
+                  display: "inline-block",
+                }}
+              />
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: "12px" }}>
+                {shortConcordium(walletAddress, 6, 4)}
+              </span>
+            </span>
+          ) : null}
+          <Link
+            href="/"
+            style={{
+              background: "#fff",
+              border: "1px solid #e4e6e0",
+              borderRadius: "999px",
+              padding: "8px 14px",
+              fontSize: "13.5px",
+              fontWeight: 500,
+              color: "#11161c",
+              textDecoration: "none",
+            }}
+          >
+            Back to checkout
+          </Link>
+        </div>
+      </header>
+
+      {!walletAddress && (
+        <section
+          aria-label="Wallet privacy notice"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "12px 16px",
+            background: "#f3f4f1",
+            border: "1px solid #e4e6e0",
+            borderRadius: "16px",
+            padding: "14px 18px",
+            marginBottom: "16px",
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <p style={{ margin: 0, fontSize: "14px", color: "#11161c" }}>
+              Connect your Concordium Wallet to view personal Earmark funding
+              and defunding history.
+            </p>
+            {walletNote && (
+              <p
+                style={{
+                  margin: "4px 0 0",
+                  fontSize: "12px",
+                  color: "#5b6470",
+                }}
+              >
+                {walletNote}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={walletBusy}
+            onClick={() => void handleConnectWallet()}
+            style={{
+              background: "#0d131a",
+              color: "#fff",
+              border: "1px solid #0d131a",
+              borderRadius: "12px",
+              padding: "9px 16px",
+              fontSize: "13.5px",
+              fontWeight: 500,
+              cursor: walletBusy ? "not-allowed" : "pointer",
+              opacity: walletBusy ? 0.65 : 1,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {walletBusy ? "Connecting…" : "Connect Wallet"}
+          </button>
+        </section>
+      )}
+
+      <section className="glass" aria-label="Concordium activity ledger">
+        {visibleEvents.length === 0 ? (
+          <p style={{ margin: 0, color: "#5b6470" }}>
+            No Concordium activity recorded yet.
+          </p>
+        ) : (
+          <div style={{ display: "grid", gap: "12px" }}>
+            {visibleEvents.map((event) => (
+              <article
+                key={event.id}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "12px 18px",
+                  padding: "14px 16px",
+                  borderRadius: "14px",
+                  border: "1px solid #e4e6e0",
+                  background: "#f9f9f7",
+                }}
+              >
+                <div style={{ display: "grid", gap: "6px", minWidth: 0 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: "8px",
+                    }}
+                  >
+                    <span className={`badge ${event.tone}`}>{event.type}</span>
+                    <strong
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "14.5px",
+                        color: "#11161c",
+                      }}
+                    >
+                      {event.type === "Funded Earmark"
+                        ? "+"
+                        : event.type === "Defunded Earmark" ||
+                            event.type === "x402 Settlement"
+                          ? "-"
+                          : ""}
+                      {formatCcdFromMicro(event.amountMinor)}
+                    </strong>
+                    <span
+                      style={{
+                        fontSize: "12px",
+                        fontFamily: "var(--font-mono)",
+                        color: "#5b6470",
+                      }}
+                    >
+                      ({event.amountMinor} microCCD)
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: "10px",
+                      fontSize: "12.5px",
+                      color: "#5b6470",
+                    }}
+                  >
+                    <span>{formatActivityTimestamp(event.createdAt)}</span>
+                    {event.concordiumAgentId ? (
+                      <span>
+                        Agent:{" "}
+                        <code className="hash">
+                          {shortConcordium(event.concordiumAgentId, 12, 8)}
+                        </code>
+                      </span>
+                    ) : null}
+                    {event.detail ? <span>{event.detail}</span> : null}
+                  </div>
+                </div>
+                <div>
+                  {event.explorerUrl && event.txHash ? (
+                    <a
+                      href={event.explorerUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hash"
+                      style={{ fontSize: "13px", fontWeight: 500 }}
+                    >
+                      Tx {shortConcordium(event.txHash, 8, 6)} ↗
+                    </a>
+                  ) : (
+                    <span style={{ fontSize: "12px", color: "#5b6470" }}>
+                      Allowance ledger
+                    </span>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </main>
   );
 }

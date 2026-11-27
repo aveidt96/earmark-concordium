@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import pg from "pg";
+import {
+  ConcordiumActivityFeed,
+  type ConcordiumActivityEvent,
+} from "../../components/public-paypal-pages";
 import {
   buildConcordiumTxUrl,
   getDatabaseUrl,
@@ -13,41 +16,9 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-type LedgerEventType =
-  | "x402 Settlement"
-  | "Funded Earmark"
-  | "Defunded Earmark"
-  | "Blocked";
-
-interface ConcordiumActivityEvent {
-  id: string;
-  type: LedgerEventType;
-  tone: "success" | "info" | "warning" | "danger";
-  amountMinor: string;
-  concordiumAgentId: string;
-  txHash?: string;
-  explorerUrl?: string;
-  createdAt: string;
-  detail?: string;
-}
-
-function formatCcd(microCcd: string): string {
-  if (!/^\d+$/.test(microCcd)) return "— CCD";
-  const value = BigInt(microCcd);
-  const whole = value / 1_000_000n;
-  const frac = (value % 1_000_000n).toString().padStart(6, "0").slice(0, 4);
-  return `${whole.toString()}.${frac} CCD`;
-}
-
 function shortId(value: string, head = 10, tail = 6): string {
   if (value.length <= head + tail + 3) return value;
   return `${value.slice(0, head)}…${value.slice(-tail)}`;
-}
-
-function formatTimestamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return `${date.toISOString().replace("T", " ").slice(0, 19)} UTC`;
 }
 
 async function loadConcordiumActivity(): Promise<{
@@ -154,6 +125,7 @@ async function loadConcordiumActivity(): Promise<{
         amountMinor?: string;
         txHash?: string;
         concordiumAgentId?: string;
+        walletAddress?: string;
         createdAt: string;
       }
     >();
@@ -164,6 +136,7 @@ async function loadConcordiumActivity(): Promise<{
       amountMinor: string;
       txHash?: string;
       concordiumAgentId: string;
+      walletAddress?: string;
       createdAt: string;
     }> = [];
 
@@ -172,6 +145,7 @@ async function loadConcordiumActivity(): Promise<{
         amountMinor?: unknown;
         txHash?: unknown;
         concordiumAgentId?: unknown;
+        walletAddress?: unknown;
       } = {};
       if (row.detail) {
         try {
@@ -194,12 +168,17 @@ async function loadConcordiumActivity(): Promise<{
         parsed.concordiumAgentId.trim()
           ? parsed.concordiumAgentId.trim()
           : concordiumAgentId;
+      const walletAddress =
+        typeof parsed.walletAddress === "string" && parsed.walletAddress.trim()
+          ? parsed.walletAddress.trim()
+          : undefined;
       const entry = {
         id: row.id,
         mandateId: row.mandate_id,
         action: row.action,
         amountMinor,
         ...(txHash ? { txHash } : {}),
+        ...(walletAddress ? { walletAddress } : {}),
         concordiumAgentId: agentId,
         createdAt: row.created_at.toISOString(),
       };
@@ -242,6 +221,9 @@ async function loadConcordiumActivity(): Promise<{
           tone: isFund ? "info" : "warning",
           amountMinor: auditMatch.amountMinor || "0",
           concordiumAgentId: auditMatch.concordiumAgentId || concordiumAgentId,
+          ...(auditMatch.walletAddress
+            ? { walletAddress: auditMatch.walletAddress }
+            : {}),
           ...(auditMatch.txHash
             ? {
                 txHash: auditMatch.txHash,
@@ -278,6 +260,9 @@ async function loadConcordiumActivity(): Promise<{
         tone: isFund ? "info" : "warning",
         amountMinor: auditRow.amountMinor,
         concordiumAgentId: auditRow.concordiumAgentId,
+        ...(auditRow.walletAddress
+          ? { walletAddress: auditRow.walletAddress }
+          : {}),
         ...(auditRow.txHash
           ? {
               txHash: auditRow.txHash,
@@ -303,155 +288,10 @@ async function loadConcordiumActivity(): Promise<{
 
 export default async function Page() {
   const { concordiumAgentId, events } = await loadConcordiumActivity();
-
   return (
-    <main id="main" className="page-shell">
-      <header className="page-heading">
-        <div>
-          <h1>Activity</h1>
-          <p>
-            Concordium x402 settlements, Earmark funding and defunding, and
-            policy blocks.
-          </p>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-          {concordiumAgentId ? (
-            <span
-              className="badge success"
-              style={{
-                background: "#fff",
-                border: "1px solid #e4e6e0",
-                padding: "8px 14px",
-                fontSize: "13px",
-              }}
-            >
-              <span
-                className="status-dot"
-                style={{ background: "#0e8f6a" }}
-                aria-hidden="true"
-              />
-              CIS-8004 · {shortId(concordiumAgentId, 10, 6)}
-            </span>
-          ) : null}
-          <Link
-            href="/"
-            style={{
-              background: "#fff",
-              border: "1px solid #e4e6e0",
-              borderRadius: "999px",
-              padding: "8px 14px",
-              fontSize: "13.5px",
-              fontWeight: 500,
-              color: "#11161c",
-              textDecoration: "none",
-            }}
-          >
-            Back to checkout
-          </Link>
-        </div>
-      </header>
-
-      <section className="glass" aria-label="Concordium activity ledger">
-        {events.length === 0 ? (
-          <p style={{ margin: 0, color: "#5b6470" }}>
-            No Concordium activity recorded yet.
-          </p>
-        ) : (
-          <div style={{ display: "grid", gap: "12px" }}>
-            {events.map((event) => (
-              <article
-                key={event.id}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: "12px 18px",
-                  padding: "14px 16px",
-                  borderRadius: "14px",
-                  border: "1px solid #e4e6e0",
-                  background: "#f9f9f7",
-                }}
-              >
-                <div style={{ display: "grid", gap: "6px", minWidth: 0 }}>
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      flexWrap: "wrap",
-                      gap: "8px",
-                    }}
-                  >
-                    <span className={`badge ${event.tone}`}>{event.type}</span>
-                    <strong
-                      style={{
-                        fontFamily: "var(--font-mono)",
-                        fontSize: "14.5px",
-                        color: "#11161c",
-                      }}
-                    >
-                      {event.type === "Funded Earmark"
-                        ? "+"
-                        : event.type === "Defunded Earmark" ||
-                            event.type === "x402 Settlement"
-                          ? "-"
-                          : ""}
-                      {formatCcd(event.amountMinor)}
-                    </strong>
-                    <span
-                      style={{
-                        fontSize: "12px",
-                        fontFamily: "var(--font-mono)",
-                        color: "#5b6470",
-                      }}
-                    >
-                      ({event.amountMinor} microCCD)
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      flexWrap: "wrap",
-                      gap: "10px",
-                      fontSize: "12.5px",
-                      color: "#5b6470",
-                    }}
-                  >
-                    <span>{formatTimestamp(event.createdAt)}</span>
-                    {event.concordiumAgentId ? (
-                      <span>
-                        Agent:{" "}
-                        <code className="hash">
-                          {shortId(event.concordiumAgentId, 12, 8)}
-                        </code>
-                      </span>
-                    ) : null}
-                    {event.detail ? <span>{event.detail}</span> : null}
-                  </div>
-                </div>
-                <div>
-                  {event.explorerUrl && event.txHash ? (
-                    <a
-                      href={event.explorerUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="hash"
-                      style={{ fontSize: "13px", fontWeight: 500 }}
-                    >
-                      Tx {shortId(event.txHash, 8, 6)} ↗
-                    </a>
-                  ) : (
-                    <span style={{ fontSize: "12px", color: "#5b6470" }}>
-                      Allowance ledger
-                    </span>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-    </main>
+    <ConcordiumActivityFeed
+      concordiumAgentId={concordiumAgentId}
+      events={events}
+    />
   );
 }

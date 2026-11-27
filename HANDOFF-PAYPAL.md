@@ -9710,3 +9710,22 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/components/purchasing-chat.tsx web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
 - `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).
+
+### 2026-11-27 — Hybrid Privacy Gate for `/activity` transaction history
+
+Request: Keep public `CIS-8004` agent `x402 Settlement` and `Blocked` events visible on `/activity` when disconnected, while gating personal Earmark funding/defunding history behind a connected Concordium Wallet, with no new packages, files, routes, or schema changes.
+
+Changes:
+- `web/src/components/public-paypal-pages.tsx`:
+  - Added `ConcordiumActivityFeed` (client component reusing `detectConnectedConcordiumAccount`, `connectConcordiumWallet`, `formatCcdFromMicro`, and `shortConcordium`).
+  - Disconnected (`!walletAddress`): renders public `x402 Settlement` and `Blocked` rows, hides personal `Funded Earmark` / `Defunded Earmark` rows, and displays a warm-stone privacy banner (`"Connect your Concordium Wallet to view personal Earmark funding and defunding history."`) with a dark charcoal `#0d131a` `Connect Wallet` button.
+  - Connected (`walletAddress` present): renders the connected truncated wallet pill in the header and reveals `Funded Earmark` and `Defunded Earmark` entries matching the connected `walletAddress` (plus legacy rows where `walletAddress` was not recorded).
+- `web/src/app/activity/page.tsx`:
+  - Extracted optional `walletAddress` from `earmark_paypal.audit` JSON `detail` into `ConcordiumActivityEvent` and delegated rendering to `ConcordiumActivityFeed`.
+  - Confirmed `web/src/components/paypal-agent-console.tsx` inline audit list (`audit.settlements` from `GET /api/concordium/settle`) already renders only public `x402 Settlement` rows, so no changes were required there.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/app/activity/page.tsx web/src/components/public-paypal-pages.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
+- `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly; Next.js `16.4.3` skipped per user instruction).
