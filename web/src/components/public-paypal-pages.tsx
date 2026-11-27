@@ -632,21 +632,19 @@ export function ConcordiumMandatesView({
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
-          gap: "20px",
-          alignItems: "start",
+          gridTemplateColumns: "minmax(0, 1fr)",
+          gap: "16px",
         }}
       >
-        <div style={{ display: "grid", gap: "16px", gridColumn: "span 1" }}>
-          <section
-            aria-label="Active Concordium x402 Allowance"
-            style={{
-              background: "#fff",
-              border: "1px solid #e4e6e0",
-              borderRadius: "20px",
-              padding: "22px 24px",
-            }}
-          >
+        <section
+          aria-label="Active Concordium x402 Allowance"
+          style={{
+            background: "#fff",
+            border: "1px solid #e4e6e0",
+            borderRadius: "20px",
+            padding: "22px 24px",
+          }}
+        >
             <div
               style={{
                 display: "flex",
@@ -855,48 +853,20 @@ export function ConcordiumMandatesView({
                   {row.status === "CLOSED" ? "CLOSED" : "SUPERSEDED"}
                 </span>
               </div>
-              <p
-                style={{
-                  margin: "8px 0 0",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: "12.5px",
-                  color: "#5b6470",
-                }}
-              >
-                Cap: {formatCcdFromMicro(row.capMinor)} (
-                {formatGroupedMicro(row.capMinor)} microCCD) · Consumed:{" "}
-                {formatGroupedMicro(row.consumedMinor)} microCCD
-              </p>
-            </article>
-          ))}
-        </div>
-
-        <aside
-          aria-label="How Append-Only Funding Works"
-          style={{
-            background: "#fff",
-            border: "1px solid #e4e6e0",
-            borderRadius: "20px",
-            padding: "22px 24px",
-          }}
-        >
-          <h2 style={{ margin: "0 0 12px", fontSize: "17px", color: "#11161c" }}>
-            How Append-Only Funding Works
-          </h2>
-          <p
-            style={{
-              margin: 0,
-              fontSize: "14px",
-              lineHeight: 1.6,
-              color: "#5b6470",
-            }}
-          >
-            In-place <code>UPDATE</code> queries on <code>cap_minor</code> are
-            rejected by <code>earmark_paypal.protect_mandate()</code>. Funding
-            or defunding appends a new <code>ACTIVE</code> mandate row carrying
-            forward the exact verified balance delta.
-          </p>
-        </aside>
+            <p
+              style={{
+                margin: "8px 0 0",
+                fontFamily: "var(--font-mono)",
+                fontSize: "12.5px",
+                color: "#5b6470",
+              }}
+            >
+              Cap: {formatCcdFromMicro(row.capMinor)} (
+              {formatGroupedMicro(row.capMinor)} microCCD) · Consumed:{" "}
+              {formatGroupedMicro(row.consumedMinor)} microCCD
+            </p>
+          </article>
+        ))}
       </div>
     </main>
   );

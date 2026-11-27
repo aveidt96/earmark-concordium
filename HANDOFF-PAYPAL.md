@@ -9765,3 +9765,16 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/components/concordium-settle.tsx web/src/components/offer-discovery.tsx web/src/components/purchasing-chat.tsx web/src/components/paypal-agent-console.tsx web/src/components/public-paypal-pages.tsx web/src/components/navigation.tsx web/src/app/mandates/page.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 3 pre-existing infos).
 - `npm run build --workspace @flint/web`: passed on retry (`exit code 0`, `ƒ /mandates` dynamic route built cleanly; Next.js `16.4.3` security upgrade skipped per user instruction).
+
+### 2026-11-27 — Collapse `/mandates` to single-column layout
+
+Request: Remove the "How Append-Only Funding Works" right-column card from `/mandates` and collapse the `/mandates` content area into a clean single-column layout.
+
+Changes:
+- `web/src/components/public-paypal-pages.tsx`: removed the `<aside aria-label="How Append-Only Funding Works">` card in `ConcordiumMandatesView` and collapsed the wrapper grid to single-column (`gridTemplateColumns: "minmax(0, 1fr)"`).
+- `HANDOFF-PAYPAL.md`: recorded this change.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/public-paypal-pages.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
+- `npm run build --workspace @flint/web`: passed (`exit code 0`, `ƒ /mandates` built cleanly; Next.js `16.4.3` security upgrade skipped per user instruction).
