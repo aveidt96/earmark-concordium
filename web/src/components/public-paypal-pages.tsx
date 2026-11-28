@@ -216,6 +216,7 @@ export function ConcordiumActivityFeed({
           </p>
         </div>
         <div
+          className="concordium-header-actions concordium-activity-actions"
           style={{
             display: "flex",
             alignItems: "center",
@@ -355,6 +356,7 @@ export function ConcordiumActivityFeed({
             {visibleEvents.map((event) => (
               <article
                 key={event.id}
+                className="concordium-activity-row"
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
@@ -424,7 +426,7 @@ export function ConcordiumActivityFeed({
                     {event.detail ? <span>{event.detail}</span> : null}
                   </div>
                 </div>
-                <div>
+                <div className="concordium-activity-proof">
                   {event.explorerUrl && event.txHash ? (
                     <a
                       href={event.explorerUrl}
@@ -541,6 +543,7 @@ export function ConcordiumMandatesView({
           </p>
         </div>
         <div
+          className="concordium-header-actions concordium-mandates-actions"
           style={{
             display: "flex",
             flexDirection: "column",
@@ -696,6 +699,7 @@ export function ConcordiumMandatesView({
             </div>
 
             <p
+              className="concordium-mandate-subline"
               style={{
                 margin: "8px 0 18px",
                 fontFamily: "var(--font-mono)",
@@ -738,6 +742,7 @@ export function ConcordiumMandatesView({
             </div>
 
             <div
+              className="concordium-mandates-stats"
               style={{
                 display: "grid",
                 gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
@@ -854,6 +859,7 @@ export function ConcordiumMandatesView({
                 </span>
               </div>
             <p
+              className="concordium-mandate-subline"
               style={{
                 margin: "8px 0 0",
                 fontFamily: "var(--font-mono)",

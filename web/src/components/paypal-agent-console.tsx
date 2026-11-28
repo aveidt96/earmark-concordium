@@ -362,6 +362,7 @@ function PurchasingConversation({
           </div>
           <div
             ref={walletMenuRef}
+            className="concordium-header-actions"
             style={{
               display: "flex",
               alignItems: "center",
@@ -371,7 +372,7 @@ function PurchasingConversation({
             }}
           >
             <span
-              className="badge success"
+              className="badge success concordium-cis-badge"
               style={{
                 flex: "none",
                 background: "#fff",
@@ -392,6 +393,7 @@ function PurchasingConversation({
             </span>
             <button
               type="button"
+              className="concordium-wallet-trigger"
               aria-expanded={walletOpen}
               aria-haspopup="dialog"
               onClick={() => setWalletOpen((open) => !open)}
@@ -444,6 +446,7 @@ function PurchasingConversation({
               <div
                 role="dialog"
                 aria-label="Concordium Wallet"
+                className="concordium-wallet-popover"
                 style={{
                   position: "absolute",
                   top: "calc(100% + 10px)",
@@ -584,6 +587,7 @@ function PurchasingConversation({
                       }}
                     >
                       <div
+                        className="concordium-allot-row"
                         style={{
                           display: "flex",
                           alignItems: "center",
@@ -662,6 +666,7 @@ function PurchasingConversation({
                       </div>
                     </div>
                     <div
+                      className="concordium-wallet-cta-row"
                       style={{
                         display: "grid",
                         gridTemplateColumns: "1fr 1fr",

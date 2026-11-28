@@ -9778,3 +9778,29 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/components/public-paypal-pages.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
 - `npm run build --workspace @flint/web`: passed (`exit code 0`, `ƒ /mandates` built cleanly; Next.js `16.4.3` security upgrade skipped per user instruction).
+
+### 2026-11-28 — Mobile viewport fixes (< 768px) with desktop isolation & rollback checkpoint
+
+Request: Fix mobile viewport display (`< 768px`, 375px/390px) across `/`, `/mandates`, and `/activity` without altering any desktop/PC (`>= 768px`) layout, spacing, typography, or behavior, after creating a git rollback checkpoint.
+
+Rollback checkpoint (created and pushed to `origin` before edits):
+- Base `HEAD`: `fc0e1c702733a2fcd2169d3465945100649ad160`
+- Annotated tag: `checkpoint-pre-mobile-fix`
+- Backup branch: `backup/pre-mobile-fix`
+- Instant rollback command: `git reset --hard checkpoint-pre-mobile-fix`
+
+Changes:
+- `web/src/app/globals.css`: appended a strictly scoped `@media (max-width: 767px)` block covering:
+  - Global overflow protection (`overflow-x: hidden; max-width: 100vw`) and single-column shell collapse (`16px` horizontal padding, `grid-template-columns: minmax(0, 1fr)`).
+  - Wrapping horizontal top mobile navigation bar (replacing the fixed `232px` sidebar strictly below `768px`).
+  - Clean wrapping of page headers and status pills (`Verified by Concordium (CIS-8004)` + `Connect Wallet` / CCD balance), overriding the legacy `display: contents` heading grid below `768px`.
+  - Viewport-clamped `Concordium Wallet` popover (`position: fixed; left: 16px; right: 16px; max-width: 360px`) with wrapping `10 CCD` / `100 CCD` / `Max` + input row and balanced `Fund Earmark` / `Defund Earmark` buttons.
+  - Responsive `EARMARK BALANCE` hero display (`clamp(2rem, 9vw, 3.25rem)`), `18px 16px` card padding, `margin-left: 0` on chat/settlement cards, `overflow-wrap: anywhere` on explorer hashes, visible monospace policy codes (`AGENT_OK`, `CAP_OK`, `MERCHANT_OK`, `GAS_FREE`), and stacked `Policy checks` rail.
+  - Single-column `/mandates` stat cards with wrapping agent/account sublines and stacked `/activity` ledger rows with separated explorer links.
+- `web/src/components/paypal-agent-console.tsx`, `web/src/components/public-paypal-pages.tsx`: added non-invasive mobile CSS hook class names (`concordium-header-actions`, `concordium-cis-badge`, `concordium-wallet-trigger`, `concordium-wallet-popover`, `concordium-allot-row`, `concordium-wallet-cta-row`, `concordium-mandates-actions`, `concordium-mandates-stats`, `concordium-mandate-subline`, `concordium-activity-row`, `concordium-activity-proof`) with zero desktop (`>= 768px`) changes.
+- `HANDOFF-PAYPAL.md`: recorded these changes and rollback checkpoint details.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/paypal-agent-console.tsx web/src/components/public-paypal-pages.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
+- `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly; Next.js `16.4.3` security upgrade skipped per user instruction).
