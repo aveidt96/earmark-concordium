@@ -205,6 +205,14 @@ export interface DiscoveredOfficialProvider {
   /** Independently retrieved identity references; never checkout evidence. */
   verificationSources?: string[];
 }
+export type ConcordiumX402OfferEndpoint = {
+  enabled: true;
+  endpoint: "/api/merchant/mock-402";
+  amountMicroCcd: string;
+  asset: "CCD";
+  network: "concordium-testnet";
+};
+
 export interface DiscoveredOffer {
   id: string;
   provider: string;
@@ -233,6 +241,7 @@ export interface DiscoveredOffer {
   };
   reviewFit: "matches" | "needs-evidence" | "does-not-match";
   policy: { eligible: false; canonicalVerdict: string; reasons: string[] };
+  concordiumX402?: ConcordiumX402OfferEndpoint;
 }
 export interface OfferDiscoveryResult {
   source:
@@ -243,6 +252,7 @@ export interface OfferDiscoveryResult {
   officialProviders?: DiscoveredOfficialProvider[];
   /** Relevant research links without independently corroborated identity. */
   providerCandidates?: DiscoveredOfficialProvider[];
+  nativeX402Offer?: DiscoveredOffer;
   offers: DiscoveredOffer[];
   /** Index into offers for human review only. Never an authorized proposal. */
   reviewRecommendation: number | null;

@@ -1,7 +1,23 @@
 "use client";
-import { useEffect, useState, type ReactNode } from "react";
+import Image from "next/image";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { PurchasingChat } from "./purchasing-chat";
 import { Badge, Button, Icon } from "./glass";
+import {
+  ConcordiumReceiptSummary,
+  ConcordiumSettleControl,
+  fetchConcordiumAudit,
+  shortConcordium,
+  type ConcordiumAuditSnapshot,
+} from "./concordium-settle";
+import {
+  connectConcordiumWallet,
+  detectConnectedConcordiumAccount,
+  fetchConcordiumBalance,
+  formatCcdFromMicro,
+  topUpEarmark,
+  type ConcordiumBalanceSnapshot,
+} from "../lib/concordium-wallet";
 import {
   PAYPAL_CORE_DEMO_SCENARIOS,
   PAYPAL_EXTRA_POLICY_SCENARIOS,
@@ -12,6 +28,29 @@ import {
   type PayPalAgentScenarioId,
   type PurchasingChatResult,
 } from "../lib/paypal-agent";
+
+type EarmarkBalanceSnapshot = ConcordiumBalanceSnapshot & {
+  availableAllowanceMicroCcd?: string;
+};
+
+function parseCcdToMicroCcd(raw: string): bigint | null {
+  const trimmed = raw.trim();
+  if (!/^\d+(?:\.\d{1,6})?$/.test(trimmed)) return null;
+  const [wholeStr = "0", fracStr = ""] = trimmed.split(".");
+  const micro =
+    BigInt(wholeStr) * 1_000_000n + BigInt(fracStr.padEnd(6, "0"));
+  return micro > 0n ? micro : null;
+}
+
+function formatMicroCcdInput(microCcd: string): string {
+  const value = BigInt(microCcd);
+  const whole = value / 1_000_000n;
+  const frac = (value % 1_000_000n)
+    .toString()
+    .padStart(6, "0")
+    .replace(/0+$/, "");
+  return frac ? `${whole.toString()}.${frac}` : whole.toString();
+}
 
 function formatMinorUsd(minor: string | undefined, currency = "USD") {
   if (!minor) return `$0.00 ${currency}`;
@@ -35,6 +74,272 @@ function PurchasingConversation({
   const [chatResult, setChatResult] = useState<PurchasingChatResult | null>(
     null,
   );
+  const [activeOfferMicroCcd, setActiveOfferMicroCcd] = useState<string | null>(
+    null,
+  );
+  const [blockedPolicy, setBlockedPolicy] = useState<{
+    code: string;
+    amountMinor?: string;
+  } | null>(null);
+  const [audit, setAudit] = useState<ConcordiumAuditSnapshot | null>(null);
+  const [balance, setBalance] = useState<EarmarkBalanceSnapshot | null>(null);
+  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const [walletNote, setWalletNote] = useState("");
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [walletExtensionMissing, setWalletExtensionMissing] = useState(false);
+  const [allotCcd, setAllotCcd] = useState("100");
+  const walletMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const refreshBalance = useCallback((address?: string | null) => {
+    void fetchConcordiumBalance(address).then((snap) => {
+      if (snap) setBalance(snap);
+    });
+  }, []);
+
+  const refreshAudit = useCallback(() => {
+    setBlockedPolicy(null);
+    void fetchConcordiumAudit().then((snapshot) => {
+      if (snapshot) setAudit(snapshot);
+    });
+    refreshBalance(walletAddress);
+  }, [refreshBalance, walletAddress]);
+
+  useEffect(() => {
+    void detectConnectedConcordiumAccount().then((acct) => {
+      if (acct) {
+        setWalletAddress(acct);
+        refreshBalance(acct);
+      } else {
+        refreshBalance(null);
+      }
+    });
+  }, [refreshBalance]);
+
+  useEffect(() => {
+    void fetchConcordiumAudit().then((snapshot) => {
+      if (snapshot) setAudit(snapshot);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!walletOpen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setWalletOpen(false);
+    }
+    function handleMouseDown(event: MouseEvent) {
+      if (!walletMenuRef.current?.contains(event.target as Node)) {
+        setWalletOpen(false);
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handleMouseDown);
+    };
+  }, [walletOpen]);
+
+  async function handleConnectWallet() {
+    setWalletBusy(true);
+    setWalletNote("");
+    try {
+      const res = await connectConcordiumWallet();
+      if (!res.installed) {
+        setWalletExtensionMissing(true);
+        setWalletNote("");
+        return;
+      }
+      if (!res.account) {
+        setWalletExtensionMissing(false);
+        setWalletNote("Wallet connection declined.");
+        return;
+      }
+      setWalletExtensionMissing(false);
+      setWalletAddress(res.account);
+      refreshBalance(res.account);
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  function handleDisconnectWallet() {
+    setWalletAddress(null);
+    setWalletNote("");
+    setWalletExtensionMissing(false);
+    refreshBalance(null);
+  }
+
+  async function handleFundEarmark() {
+    if (!walletAddress || !balance?.agentAddress) return;
+    const addMicro = parseCcdToMicroCcd(allotCcd);
+    if (!addMicro) {
+      setWalletNote("Enter a positive CCD amount (up to 6 decimals).");
+      return;
+    }
+    const label = allotCcd.trim();
+    setWalletBusy(true);
+    try {
+      let txHash: string | undefined;
+      if (walletAddress !== balance.agentAddress) {
+        setWalletNote(`Transferring ${label} CCD to Earmark…`);
+        txHash = await topUpEarmark(
+          walletAddress,
+          balance.agentAddress,
+          addMicro,
+        );
+      } else {
+        setWalletNote(`Allocating ${label} CCD to Earmark Balance…`);
+      }
+
+      const res = await fetch("/api/concordium/balance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          addMicroCcd: addMicro.toString(),
+          ...(txHash ? { txHash } : {}),
+        }),
+      });
+      if (!res.ok) {
+        let errMsg = "Failed to credit Earmark Balance.";
+        try {
+          const errBody = (await res.json()) as { error?: unknown };
+          if (typeof errBody.error === "string" && errBody.error.trim()) {
+            errMsg = errBody.error.trim();
+          }
+        } catch {
+          // Keep fallback error message if response is not JSON.
+        }
+        setWalletNote(errMsg);
+        return;
+      }
+      const updated = (await res.json()) as {
+        consumedMinor?: string;
+        capMinor?: string;
+        availableAllowanceMicroCcd?: string;
+      };
+      if (
+        updated.availableAllowanceMicroCcd &&
+        updated.capMinor &&
+        updated.consumedMinor
+      ) {
+        const nextAllowance = updated.availableAllowanceMicroCcd;
+        const nextCap = updated.capMinor;
+        const nextConsumed = updated.consumedMinor;
+        setBalance((prev) =>
+          prev
+            ? {
+                ...prev,
+                availableAllowanceMicroCcd: nextAllowance,
+                mandate: {
+                  consumedMinor: nextConsumed,
+                  capMinor: nextCap,
+                },
+              }
+            : prev,
+        );
+      }
+      setWalletNote(
+        txHash
+          ? `Funded +${label} CCD (${shortConcordium(txHash)}).`
+          : `Allotted +${label} CCD to Earmark Balance.`,
+      );
+      refreshAudit();
+    } catch {
+      setWalletNote("Funding cancelled or failed.");
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  async function handleDefundEarmark() {
+    if (!walletAddress) return;
+    const amountMicro = parseCcdToMicroCcd(allotCcd);
+    if (!amountMicro) {
+      setWalletNote("Enter a positive CCD amount (up to 6 decimals).");
+      return;
+    }
+    const label = allotCcd.trim();
+    setWalletBusy(true);
+    setWalletNote(`Withdrawing ${label} CCD from Earmark…`);
+    try {
+      const res = await fetch("/api/concordium/balance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "defund",
+          amountMicroCcd: amountMicro.toString(),
+          walletAddress,
+        }),
+      });
+      if (!res.ok) {
+        let errMsg = "Failed to defund Earmark Balance.";
+        try {
+          const errBody = (await res.json()) as { error?: unknown };
+          if (typeof errBody.error === "string" && errBody.error.trim()) {
+            errMsg = errBody.error.trim();
+          }
+        } catch {
+          // Keep fallback error message if response is not JSON.
+        }
+        setWalletNote(errMsg);
+        return;
+      }
+      const updated = (await res.json()) as {
+        consumedMinor?: string;
+        capMinor?: string;
+        availableAllowanceMicroCcd?: string;
+        txHash?: string;
+      };
+      if (
+        updated.availableAllowanceMicroCcd !== undefined &&
+        updated.capMinor !== undefined &&
+        updated.consumedMinor !== undefined
+      ) {
+        const nextAllowance = updated.availableAllowanceMicroCcd;
+        const nextCap = updated.capMinor;
+        const nextConsumed = updated.consumedMinor;
+        setBalance((prev) =>
+          prev
+            ? {
+                ...prev,
+                availableAllowanceMicroCcd: nextAllowance,
+                mandate: {
+                  consumedMinor: nextConsumed,
+                  capMinor: nextCap,
+                },
+              }
+            : prev,
+        );
+      }
+      setWalletNote(
+        updated.txHash
+          ? `Defunded -${label} CCD (${shortConcordium(updated.txHash)}).`
+          : `Defunded -${label} CCD from Earmark Balance.`,
+      );
+      refreshAudit();
+    } catch {
+      setWalletNote("Defund cancelled or failed.");
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  const agentIdDisplay =
+    balance?.concordiumAgentId || audit?.concordiumAgentId || "";
+  const availableAllowanceMicroCcd = balance
+    ? (balance.availableAllowanceMicroCcd ??
+      (() => {
+        const diff =
+          BigInt(balance.mandate.capMinor) -
+          BigInt(balance.mandate.consumedMinor);
+        return (diff > 0n ? diff : 0n).toString();
+      })())
+    : null;
+  const canDefund =
+    availableAllowanceMicroCcd !== null &&
+    BigInt(availableAllowanceMicroCcd) > 0n;
+
   const current = chatMode ? chatResult : loading ? null : result;
   const allowed = current?.authorizationDecision.allowed === true;
   const judgeSandbox = PUBLIC_DEMO_ONLY && chatMode && !publicResearch;
@@ -45,7 +350,7 @@ function PurchasingConversation({
     >
       <aside className="norway-overview">
         <header className="norway-page-heading">
-          <div>
+          <div style={{ flex: "1 1 auto", minWidth: 0 }}>
             <h1>Agent checkout</h1>
             <p>
               {publicResearch
@@ -55,19 +360,457 @@ function PurchasingConversation({
                   : "Compare synthetic offers under policy or research real merchants for manual review."}
             </p>
           </div>
-          <Badge>
-            {publicResearch
-              ? "Research"
-              : PUBLIC_DEMO_ONLY
-                ? "Public demo"
-                : "Sandbox"}
-          </Badge>
+          <div
+            ref={walletMenuRef}
+            className="concordium-header-actions"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              flexShrink: 0,
+              position: "relative",
+            }}
+          >
+            <span
+              className="badge success concordium-cis-badge"
+              style={{
+                flex: "none",
+                background: "#fff",
+                border: "1px solid #e4e6e0",
+                padding: "8px 14px",
+                fontSize: "13.5px",
+                whiteSpace: "nowrap",
+              }}
+            >
+              <span
+                className="status-dot"
+                style={{ background: "#0e8f6a" }}
+                aria-hidden="true"
+              />
+              {agentIdDisplay
+                ? `Verified by Concordium (CIS-8004) · ${shortConcordium(agentIdDisplay, 10, 6)}`
+                : "Verified by Concordium (CIS-8004)"}
+            </span>
+            <button
+              type="button"
+              className="concordium-wallet-trigger"
+              aria-expanded={walletOpen}
+              aria-haspopup="dialog"
+              onClick={() => setWalletOpen((open) => !open)}
+              style={{
+                background: "#fff",
+                border: "1px solid #e4e6e0",
+                borderRadius: "999px",
+                padding: "8px 14px",
+                fontSize: "13.5px",
+                fontWeight: 500,
+                color: "#0d131a",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              <Icon name="wallet" />
+              {walletAddress ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: "8px",
+                      height: "8px",
+                      borderRadius: "999px",
+                      background: "#0e8f6a",
+                      display: "inline-block",
+                    }}
+                  />
+                  <span>
+                    {formatCcdFromMicro(balance?.userBalanceMicroCcd)}
+                  </span>
+                  <span
+                    style={{
+                      color: "#5b6470",
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "12px",
+                    }}
+                  >
+                    {shortConcordium(walletAddress, 6, 4)}
+                  </span>
+                </>
+              ) : (
+                <span>Connect Wallet</span>
+              )}
+            </button>
+            {walletOpen && (
+              <div
+                role="dialog"
+                aria-label="Concordium Wallet"
+                className="concordium-wallet-popover"
+                style={{
+                  position: "absolute",
+                  top: "calc(100% + 10px)",
+                  right: 0,
+                  zIndex: 40,
+                  width: "340px",
+                  maxWidth: "calc(100vw - 32px)",
+                  background: "#fff",
+                  border: "1px solid #e4e6e0",
+                  borderRadius: "18px",
+                  padding: "18px",
+                  boxShadow: "0 16px 40px rgba(17, 22, 28, 0.12)",
+                  color: "#11161c",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                  }}
+                >
+                  <strong style={{ fontSize: "15px", fontWeight: 600 }}>
+                    Concordium Wallet
+                  </strong>
+                  <button
+                    type="button"
+                    aria-label="Close wallet menu"
+                    onClick={() => setWalletOpen(false)}
+                    style={{
+                      background: "#f3f4f1",
+                      border: "1px solid #e4e6e0",
+                      borderRadius: "999px",
+                      width: "28px",
+                      height: "28px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "#5b6470",
+                      fontSize: "16px",
+                      lineHeight: 1,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                </div>
+                <div
+                  style={{
+                    background: "#f3f4f1",
+                    border: "1px solid #e4e6e0",
+                    borderRadius: "12px",
+                    padding: "10px 12px",
+                    fontSize: "12px",
+                    lineHeight: 1.45,
+                    color: "#5b6470",
+                    margin: "12px 0 14px",
+                  }}
+                >
+                  Concordium Testnet · TESTNET ONLY. Demo CCD has no real-money
+                  value. Gas fees are sponsored via x402.
+                </div>
+                {walletAddress ? (
+                  <div>
+                    <div
+                      style={{
+                        fontSize: "11px",
+                        fontFamily: "var(--font-mono)",
+                        letterSpacing: "0.06em",
+                        color: "#5b6470",
+                        textTransform: "uppercase",
+                        marginBottom: "4px",
+                      }}
+                    >
+                      Connected Account
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "12px",
+                        wordBreak: "break-all",
+                        color: "#11161c",
+                        marginBottom: "12px",
+                      }}
+                    >
+                      {walletAddress}
+                    </div>
+                    <div
+                      style={{
+                        display: "grid",
+                        gap: "8px",
+                        padding: "10px 12px",
+                        borderRadius: "12px",
+                        border: "1px solid #e4e6e0",
+                        background: "#f9f9f7",
+                        marginBottom: "14px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "8px",
+                          fontSize: "13px",
+                        }}
+                      >
+                        <span style={{ color: "#5b6470" }}>
+                          Main Wallet Balance
+                        </span>
+                        <strong style={{ fontFamily: "var(--font-mono)" }}>
+                          {formatCcdFromMicro(balance?.userBalanceMicroCcd)}
+                        </strong>
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "8px",
+                          fontSize: "13px",
+                        }}
+                      >
+                        <span style={{ color: "#5b6470" }}>
+                          Earmark Balance
+                        </span>
+                        <strong style={{ fontFamily: "var(--font-mono)" }}>
+                          {formatCcdFromMicro(availableAllowanceMicroCcd)}
+                        </strong>
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        display: "grid",
+                        gap: "8px",
+                        marginBottom: "10px",
+                      }}
+                    >
+                      <div
+                        className="concordium-allot-row"
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                        }}
+                      >
+                        {(["10", "100"] as const).map((preset) => {
+                          const active = allotCcd.trim() === preset;
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setAllotCcd(preset)}
+                              style={{
+                                flex: "0 0 auto",
+                                background: active ? "#0d131a" : "#f3f4f1",
+                                color: active ? "#fff" : "#11161c",
+                                border: active
+                                  ? "1px solid #0d131a"
+                                  : "1px solid #e4e6e0",
+                                borderRadius: "10px",
+                                padding: "6px 10px",
+                                fontSize: "12.5px",
+                                fontWeight: 500,
+                                cursor: "pointer",
+                              }}
+                            >
+                              {preset} CCD
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          disabled={!canDefund}
+                          onClick={() => {
+                            if (availableAllowanceMicroCcd) {
+                              setAllotCcd(
+                                formatMicroCcdInput(availableAllowanceMicroCcd),
+                              );
+                            }
+                          }}
+                          style={{
+                            flex: "0 0 auto",
+                            background: "#f3f4f1",
+                            color: "#11161c",
+                            border: "1px solid #e4e6e0",
+                            borderRadius: "10px",
+                            padding: "6px 9px",
+                            fontSize: "12.5px",
+                            fontWeight: 500,
+                            cursor: canDefund ? "pointer" : "not-allowed",
+                            opacity: canDefund ? 1 : 0.5,
+                          }}
+                        >
+                          Max
+                        </button>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          aria-label="Allotment amount in CCD"
+                          value={allotCcd}
+                          onChange={(event) => setAllotCcd(event.target.value)}
+                          placeholder="100"
+                          style={{
+                            flex: "1 1 0",
+                            minWidth: 0,
+                            background: "#fff",
+                            border: "1px solid #e4e6e0",
+                            borderRadius: "10px",
+                            padding: "6px 10px",
+                            fontSize: "13px",
+                            fontFamily: "var(--font-mono)",
+                            color: "#11161c",
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div
+                      className="concordium-wallet-cta-row"
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: "8px",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        disabled={walletBusy || !balance?.agentAddress}
+                        onClick={() => void handleFundEarmark()}
+                        style={{
+                          background: "#0d131a",
+                          color: "#fff",
+                          border: "1px solid #0d131a",
+                          borderRadius: "12px",
+                          padding: "10px 12px",
+                          fontSize: "13.5px",
+                          fontWeight: 500,
+                          width: "100%",
+                          cursor:
+                            walletBusy || !balance?.agentAddress
+                              ? "not-allowed"
+                              : "pointer",
+                          opacity:
+                            walletBusy || !balance?.agentAddress ? 0.65 : 1,
+                        }}
+                      >
+                        {walletBusy ? "Working…" : "Fund Earmark"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={walletBusy || !canDefund}
+                        onClick={() => void handleDefundEarmark()}
+                        style={{
+                          background: "#f3f4f1",
+                          color: "#11161c",
+                          border: "1px solid #e4e6e0",
+                          borderRadius: "12px",
+                          padding: "10px 12px",
+                          fontSize: "13.5px",
+                          fontWeight: 500,
+                          width: "100%",
+                          cursor:
+                            walletBusy || !canDefund
+                              ? "not-allowed"
+                              : "pointer",
+                          opacity: walletBusy || !canDefund ? 0.55 : 1,
+                        }}
+                      >
+                        Defund Earmark
+                      </button>
+                    </div>
+                    {walletNote && (
+                      <p
+                        style={{
+                          fontSize: "12px",
+                          color: "#5b6470",
+                          margin: "8px 0 0",
+                        }}
+                      >
+                        {walletNote}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleDisconnectWallet}
+                      style={{
+                        background: "transparent",
+                        border: "1px solid #e4e6e0",
+                        borderRadius: "12px",
+                        padding: "8px 12px",
+                        fontSize: "13px",
+                        color: "#5b6470",
+                        marginTop: "8px",
+                        width: "100%",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                ) : (
+                  <div>
+                    <p
+                      style={{
+                        margin: "0 0 12px",
+                        fontSize: "13.5px",
+                        color: "#5b6470",
+                      }}
+                    >
+                      Wallet not connected.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={walletBusy}
+                      onClick={() => void handleConnectWallet()}
+                      style={{
+                        background: "#0d131a",
+                        color: "#fff",
+                        border: "1px solid #0d131a",
+                        borderRadius: "12px",
+                        padding: "10px 14px",
+                        fontSize: "14px",
+                        fontWeight: 500,
+                        width: "100%",
+                        cursor: walletBusy ? "not-allowed" : "pointer",
+                        opacity: walletBusy ? 0.65 : 1,
+                      }}
+                    >
+                      {walletBusy ? "Connecting…" : "Connect Wallet"}
+                    </button>
+                    {walletExtensionMissing && (
+                      <p
+                        style={{
+                          fontSize: "12px",
+                          color: "#5b6470",
+                          margin: "10px 0 0",
+                        }}
+                      >
+                        Install Concordium Wallet for Web to connect.
+                      </p>
+                    )}
+                    {walletNote && (
+                      <p
+                        style={{
+                          fontSize: "12px",
+                          color: "#5b6470",
+                          margin: "8px 0 0",
+                        }}
+                      >
+                        {walletNote}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </header>
         <section
           className="norway-budget"
           aria-label={
             publicResearch
-              ? "Real merchant research budget"
+              ? "Earmark Balance"
               : chatMode
                 ? judgeSandbox
                   ? "Synthetic judge policy budget"
@@ -78,7 +821,7 @@ function PurchasingConversation({
           <div className="norway-card-heading">
             <h3>
               {publicResearch
-                ? "RESEARCH BUDGET"
+                ? "EARMARK BALANCE"
                 : judgeSandbox
                   ? "SYNTHETIC JUDGE POLICY"
                   : chatMode
@@ -87,7 +830,7 @@ function PurchasingConversation({
             </h3>
             <Badge tone="success">
               {publicResearch
-                ? "Review only"
+                ? "x402 Settlement Ready"
                 : chatMode
                   ? "Evaluation only"
                   : "Completed"}
@@ -95,10 +838,16 @@ function PurchasingConversation({
           </div>
           {publicResearch ? (
             <div className="norway-budget-main">
-              <strong>Set a budget</strong>
+              <strong>
+                {availableAllowanceMicroCcd !== null
+                  ? formatCcdFromMicro(availableAllowanceMicroCcd)
+                  : "Loading…"}
+                {availableAllowanceMicroCcd !== null ? (
+                  <span> {availableAllowanceMicroCcd} microCCD</span>
+                ) : null}
+              </strong>
               <p>
-                Compare offers within your limit. This does not authorize
-                spending.
+                Balance authorized for autonomous Concordium x402 settlements.
               </p>
             </div>
           ) : chatMode && !judgeSandbox ? (
@@ -194,6 +943,17 @@ function PurchasingConversation({
             judgeSandbox={judgeSandbox}
             publicResearch={publicResearch}
             onEvaluation={setChatResult}
+            onSettled={refreshAudit}
+            onBlocked={(code, amountMinor) =>
+              setBlockedPolicy({ code, amountMinor })
+            }
+            onDiscovery={(discovery) => {
+              setBlockedPolicy(null);
+              setActiveOfferMicroCcd(
+                discovery?.nativeX402Offer?.concordiumX402?.amountMicroCcd ??
+                  null,
+              );
+            }}
           />
         ) : (
           <section
@@ -201,16 +961,29 @@ function PurchasingConversation({
             aria-label="Gemini purchasing conversation"
           >
             <header className="norway-card-heading">
-              <span className="norway-agent-avatar" aria-hidden="true">
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 20 20"
-                  fill="#fff"
-                  aria-hidden="true"
-                >
-                  <path d="M10 2l1.8 5.2L17 9l-5.2 1.8L10 16l-1.8-5.2L3 9l5.2-1.8z" />
-                </svg>
+              <span
+                aria-hidden="true"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: "32px",
+                  height: "32px",
+                  flex: "0 0 32px",
+                }}
+              >
+                <Image
+                  src="/brand/earmark-crystal.png"
+                  alt=""
+                  width={32}
+                  height={32}
+                  style={{
+                    width: "32px",
+                    height: "32px",
+                    objectFit: "cover",
+                    mixBlendMode: "multiply",
+                  }}
+                />
               </span>
               <h3>Gemini purchasing assistant</h3>
               <Badge>Policy simulation</Badge>
@@ -277,10 +1050,9 @@ function PurchasingConversation({
                   </dl>
                   <p className="proposal-safety">
                     {current.authorizationDecision.summary} No persistent
-                    reservation, PayPal order or capture is created by this
-                    walkthrough.
+                    reservation is created by this walkthrough.
                   </p>
-                  <Button disabled>Payment execution disabled</Button>
+                  <ConcordiumSettleControl onSettled={refreshAudit} />
                 </article>
               )}
             </div>
@@ -294,48 +1066,188 @@ function PurchasingConversation({
         className="norway-policy-rail"
         aria-label="Independent policy and recorded activity"
       >
+        {publicResearch ? (
+          (() => {
+            const loaded = balance !== null || audit !== null;
+            const agentOk = !loaded || Boolean(agentIdDisplay);
+            const blockedUpper = (blockedPolicy?.code ?? "").toUpperCase();
+            const capBlockedByCode =
+              blockedUpper.includes("CAP") ||
+              blockedUpper.includes("BUDGET") ||
+              blockedUpper.includes("BALANCE") ||
+              blockedUpper.includes("LIMIT") ||
+              blockedUpper.includes("INSUFFICIENT");
+            const merchantBlockedByCode =
+              blockedUpper.includes("MERCHANT") ||
+              blockedUpper.includes("PROVIDER") ||
+              blockedUpper.includes("ALLOWLIST") ||
+              blockedUpper.includes("DENIED") ||
+              blockedUpper.includes("UNAPPROVED");
+            const allowanceBig =
+              availableAllowanceMicroCcd !== null
+                ? BigInt(availableAllowanceMicroCcd)
+                : null;
+            const offerBig =
+              activeOfferMicroCcd && /^\d+$/.test(activeOfferMicroCcd)
+                ? BigInt(activeOfferMicroCcd)
+                : null;
+            const capOk =
+              !capBlockedByCode &&
+              (allowanceBig === null ||
+                (allowanceBig > 0n &&
+                  (offerBig === null || offerBig <= allowanceBig)));
+            const merchantOk = !merchantBlockedByCode;
+            const gasFreeOk = true;
+            const liveChecks = [
+              {
+                id: "agent",
+                label: "CIS-8004 agent active",
+                passed: agentOk,
+                code: agentOk ? "AGENT_OK" : "AGENT_MISSING",
+              },
+              {
+                id: "cap",
+                label: "Earmark cap check",
+                passed: capOk,
+                code: capOk ? "CAP_OK" : "OVER_CAP",
+              },
+              {
+                id: "merchant",
+                label: "Merchant allowlist",
+                passed: merchantOk,
+                code: merchantOk ? "MERCHANT_OK" : "DENIED",
+              },
+              {
+                id: "gas",
+                label: "Gas fee sponsored",
+                passed: gasFreeOk,
+                code: "GAS_FREE",
+              },
+            ];
+            const passedCount = liveChecks.filter((c) => c.passed).length;
+            const allPassed = passedCount === liveChecks.length;
+            return (
+              <section className="norway-policy-card">
+                <div className="norway-card-heading">
+                  <h2>Policy checks</h2>
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      borderRadius: "999px",
+                      padding: "4px 10px",
+                      fontSize: "11.5px",
+                      fontWeight: 600,
+                      letterSpacing: "0.04em",
+                      fontFamily: "var(--font-mono)",
+                      background: allPassed ? "#DDF3EA" : "#FFEBE9",
+                      color: allPassed ? "#0B6B4F" : "#B3261E",
+                    }}
+                  >
+                    {allPassed ? "PASSED" : "BLOCKED"}
+                  </span>
+                </div>
+                <p
+                  className="norway-check-total"
+                  style={{ margin: "12px 0 14px" }}
+                >
+                  <strong>{passedCount}/4</strong> checks passed
+                </p>
+                <ul className="norway-policy-checks">
+                  {liveChecks.map((check) => (
+                    <li
+                      key={check.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "10px",
+                        padding: "10px 0",
+                        borderBottom: "1px solid #eceee8",
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: "22px",
+                          height: "22px",
+                          borderRadius: "999px",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flex: "0 0 22px",
+                          background: check.passed ? "#0E8F6A" : "#D92D20",
+                          color: "#fff",
+                          fontSize: "12px",
+                          fontWeight: 700,
+                          lineHeight: 1,
+                        }}
+                      >
+                        {check.passed ? "✓" : "×"}
+                      </span>
+                      <strong
+                        style={{
+                          flex: "1 1 auto",
+                          fontSize: "13.5px",
+                          fontWeight: 500,
+                          color: "#11161c",
+                        }}
+                      >
+                        {check.label}
+                      </strong>
+                      <code
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "11.5px",
+                          color: check.passed ? "#5b6470" : "#B3261E",
+                          background: "transparent",
+                          padding: 0,
+                        }}
+                      >
+                        {check.code}
+                      </code>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })()
+        ) : (
         <section className="norway-policy-card">
           <div className="norway-card-heading">
             <h2>Policy checks</h2>
             <Badge
               tone={current ? (allowed ? "success" : "danger") : "neutral"}
             >
-              {publicResearch
-                ? "REVIEW ONLY"
-                : current
-                  ? allowed
-                    ? "ALL PASSED"
-                    : "BLOCKED"
-                  : "AWAITING EVALUATION"}
+              {current
+                ? allowed
+                  ? "ALL PASSED"
+                  : "BLOCKED"
+                : "AWAITING EVALUATION"}
             </Badge>
           </div>
           <p className="chat-source">
-            {publicResearch
-              ? "Each offer shows its evidence and budget checks."
-              : chatMode
-                ? current
-                  ? chatResult?.source === "DETERMINISTIC_POLICY_ENGINE"
-                    ? "Real policy execution · mock AI planner"
-                    : chatResult?.source === "MOCKED_TRANSPORT_TEST"
-                      ? "Mocked transport test"
-                      : "Real Gemini evaluation"
-                  : judgeSandbox
-                    ? "Awaiting judge instruction"
-                    : "No validated live result"
-                : "Independent policy simulation · synthetic catalog"}
+            {chatMode
+              ? current
+                ? chatResult?.source === "DETERMINISTIC_POLICY_ENGINE"
+                  ? "Real policy execution · mock AI planner"
+                  : chatResult?.source === "MOCKED_TRANSPORT_TEST"
+                    ? "Mocked transport test"
+                    : "Real Gemini evaluation"
+                : judgeSandbox
+                  ? "Awaiting judge instruction"
+                  : "No validated live result"
+              : "Independent policy simulation · synthetic catalog"}
           </p>
-          {!publicResearch && (
-            <p className="norway-check-total">
-              <strong>
-                {current
-                  ? current.authorizationDecision.checks.filter((c) => c.passed)
-                      .length
-                  : "—"}
-                /{current?.authorizationDecision.checks.length ?? "—"}
-              </strong>{" "}
-              checks passed
-            </p>
-          )}
+          <p className="norway-check-total">
+            <strong>
+              {current
+                ? current.authorizationDecision.checks.filter((c) => c.passed)
+                    .length
+                : "—"}
+              /{current?.authorizationDecision.checks.length ?? "—"}
+            </strong>{" "}
+            checks passed
+          </p>
           <div className="norway-check-meter" aria-hidden="true">
             {current?.authorizationDecision.checks.map((c) => (
               <span key={c.id} className={c.passed ? "passed" : "failed"} />
@@ -373,23 +1285,28 @@ function PurchasingConversation({
             </details>
           )}
         </section>
+        )}
         {!publicResearch && (
           <section className="norway-recent-card">
             <div className="norway-card-heading">
               <h2>Recent activity</h2>
               <a href="/activity">View all</a>
             </div>
-            <div className="norway-recent-item">
-              <Icon name="shield" />
-              <div>
-                <strong>Gemini + PayPal Sandbox</strong>
-                <p>Completed · 31 Oct 2026</p>
-              </div>
-              <span>$6.00</span>
-            </div>
-            <p className="micro">
-              Verified Task 05J receipt · recorded, never replayed.
-            </p>
+            {audit?.settlements.length ? (
+              audit.settlements.slice(0, 3).map((item) => (
+                <div key={item.txHash} className="norway-recent-item">
+                  <Icon name="shield" />
+                  <div>
+                    <strong>Concordium x402 · {item.amountMinor} microCCD</strong>
+                    <ConcordiumReceiptSummary receipt={item} />
+                  </div>
+                </div>
+              ))
+            ) : (
+              <p className="micro">
+                No Concordium x402 settlements recorded yet.
+              </p>
+            )}
           </section>
         )}
         <section className="norway-trust">

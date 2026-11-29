@@ -1,12 +1,68 @@
 # Earmark PayPal — active handoff and change log
 
-Last updated: **2026-11-20**
+Last updated: **2026-11-25**
 
 This is the active handoff for Earmark PayPal. The inherited root `HANDOFF` file
 contains original Monad project history. All future changes must be recorded
 here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
+
+- **2026-11-27: Dual Concordium balance readout & optional Browser Wallet top-up
+  added.** Added `GET /api/concordium/balance` (fetching live Testnet microCCD
+  balances via `@concordium/web-sdk` / `@x402/concordium` plus active mandate
+  spend from Neon), client-only `web/src/lib/concordium-wallet.ts`
+  (`@concordium/browser-wallet-api-helpers`), and header UI in
+  `paypal-agent-console.tsx` displaying live `Earmark Balance`, `Mandate Spend`,
+  `Verified by Concordium (CIS-8004)`, and an optional `Connect Wallet (Optional)`
+  / `Main Wallet Balance` + `Top Up (+0.01 CCD)` flow.
+
+- **2026-11-26: Offer cards updated to Concordium x402 settlement with
+  native `/api/merchant/mock-402` option.** Removed remaining PayPal acceptance
+  and manual external checkout labels from `web/src/components/offer-discovery.tsx`
+  and `purchasing-chat.tsx`, added `nativeX402Offer` backed by
+  `/api/merchant/mock-402` in `web/src/server/paypal/offer-discovery.ts` and
+  `web/src/lib/offer-discovery.ts`, and wired `ConcordiumSettleControl` (with
+  `Concordium x402 Ready` + CIS-8004 badges, inline status, explorer receipt,
+  and budget display) directly onto eligible matched offers.
+
+- **2026-11-26: Offer-comparison Stage 1 fallback, Retry-After, status
+  propagation, and request deduplication added.** Updated
+  `web/src/server/paypal/search/grounding.ts` (`GeminiHttpError`,
+  `parseRetryAfterMs`, bounded `Retry-After` retry, and Stage 1 fallback from
+  `gemini-3.8-flash` to `gemini-3.5-flash-lite`), `offer-discovery.ts` (passes
+  `fallbackModel` to Stage 1 and propagates real `httpStatus` to `onFailure`),
+  and `public-research.ts` (deduplicates concurrent identical requests per
+  visitor). Verified `web/test/search-pipeline.test.ts` (9 tests passed) and
+  `npm run build --workspace @flint/web` (exit code 0). Note: live `GEMINI_API_KEY`
+  in `.env.local` still receives `429 RESOURCE_EXHAUSTED` on `google_search`
+  grounding unless billing is enabled or `BRAVE_SEARCH_API_KEY` fallback is set.
+
+- **2026-11-25: Phase 3 Concordium UI & audit trail verified.** Added read-only
+  `GET /api/concordium/settle` (exposing public `concordiumAgentId` and Neon
+  `settlements` with zero keys), `Verified by Concordium (CIS-8004)` badge,
+  inline `"Settle via Concordium x402"` trigger (`checking` -> `settling` ->
+  `settled`/`blocked`) with live `testnet.ccdexplorer.io` receipt and mandate
+  budget (`consumed / cap`) in `web/src/components/concordium-settle.tsx`,
+  `paypal-agent-console.tsx`, `purchasing-chat.tsx`, and
+  `recorded-paypal-card.tsx`. `web/package.json` now declares
+  `@concordium/web-sdk`, `@x402/concordium`, `@x402/core`, `pg`, and `@types/pg`,
+  and `web/tsconfig.json` excludes `"test"` so `npm run build --workspace @flint/web`
+  passes cleanly (exit code `0`).
+
+- **2026-11-25: Minimal refactor to Concordium x402 testnet verified live.**
+  Renamed root package to `earmark-concordium` with `engines.node >=22.14.0`,
+  removed PayPal checkout/webhook/SDK routes/components while preserving
+  Gemini/search discovery and `policy.ts`/`domain.ts`, added nullable
+  `concordium_tx_hash` and `concordium_agent_id` TEXT columns to
+  `earmark_paypal.attempts` in Neon, and wired `web/src/lib/concordium.ts`,
+  `web/src/app/api/merchant/mock-402/route.ts`, and
+  `web/src/app/api/concordium/settle/route.ts`. Verified live end-to-end
+  against Concordium Testnet (`POST /api/concordium/settle` -> HTTP `200`,
+  finalized tx
+  `0ae882145d701bb689226777270a78e0165ba769ffbf1977f3c0c6b1642c08a7`,
+  `https://testnet.ccdexplorer.io/transaction/0ae882145d701bb689226777270a78e0165ba769ffbf1977f3c0c6b1642c08a7`,
+  persisted in `earmark_paypal.attempts`).
 
 - **2026-11-20: Clean-slate hybrid search pipeline built on branch
   `gemini-fix`.** Replaced the 4,236-line snippet/Wikipedia search pipeline in
@@ -9269,3 +9325,482 @@ refinements:
   handling, cross-domain redirect blocking, `/pricing` deduplication priority,
   and PayPal card-list matching.
 - `HANDOFF-PAYPAL.md`: recorded this session's changes.
+
+### 2026-11-25 — Minimal refactor to Concordium x402 testnet
+
+Request: Minimal refactor of Earmark into a Concordium x402 testnet app while
+preserving Gemini + search discovery, the deterministic spending mandate/policy
+engine (`web/src/server/paypal/policy.ts`, `domain.ts`), and the general UI
+layout, and keeping the agent name as `Earmark`.
+
+Changes:
+- `package.json`: renamed `"name"` to `"earmark-concordium"`, updated
+  `"engines.node"` to `">=22.14.0"`, and removed unused `"paypal:*"` scripts.
+- `web/next.config.ts`: added `@x402/concordium`, `@x402/core`,
+  `@concordium/web-sdk`, and `pg` to `serverExternalPackages`.
+- Deleted PayPal payment/checkout/webhook/SDK files:
+  - `web/src/app/paypal-test/page.tsx`
+  - `web/src/app/agent-checkout/page.tsx`
+  - `web/src/app/api/paypal/test/route.ts`
+  - `web/src/app/api/paypal/webhooks/route.ts`
+  - `web/src/app/api/integrations/paypal/route.ts`
+  - `web/src/app/api/paypal/agent-checkout/route.ts`
+  - `web/src/components/paypal-test.tsx`, `web/src/components/paypal-test.module.css`,
+    `web/src/components/agent-checkout.tsx`
+  - `web/src/server/paypal-config.ts`
+  - `web/src/server/paypal/{client,webhooks,http,runtime,config,saved-wallet,test-checkout,test-config,test-http,test-runtime,us-order,us-capture,agent-checkout-payment,agent-checkout-http,agent-checkout-config,agent-checkout-postgres,agent-checkout,agent-diagnostic}.ts`
+- Minimal compile/branding/env adjustments:
+  - `web/src/server/paypal/test-auth.ts`: removed `test-config` import, defaulted
+    `TestOwnerAuth` generic to `LocalOwnerAuthConfig`.
+  - `web/src/server/paypal/service.ts`: stripped deleted PayPal client/config/US
+    checkout imports and methods, preserving `PayPalGateway` and
+    `PayPalPaymentService` (`createMandate`, `revokeMandate`, `reserve`) for
+    untouched `agent.ts`.
+  - `web/src/server/gemini-sessions.ts`: removed `PAYPAL_AGENT_CHECKOUT_ENABLED`
+    check.
+  - `web/src/components/gemini-console.tsx`, `web/src/components/purchasing-chat.tsx`:
+    removed deleted `AgentCheckoutPreparation` / `/agent-checkout` link.
+  - `web/src/app/layout.tsx`, `web/src/components/navigation.tsx`,
+    `web/src/components/public-paypal-pages.tsx`: replaced `"Earmark PayPal"`
+    labels with `"Earmark"` and updated mode/footer copy for Concordium x402.
+  - `.env.example`, `web/.env.example`: replaced `PAYPAL_*` placeholders with
+    `CONCORDIUM_*` placeholders.
+- Neon PostgreSQL (`earmark_paypal.attempts`): executed `ALTER TABLE
+  earmark_paypal.attempts ADD COLUMN IF NOT EXISTS concordium_tx_hash TEXT, ADD
+  COLUMN IF NOT EXISTS concordium_agent_id TEXT;`.
+- Added Concordium x402 integration:
+  - `web/src/lib/concordium.ts`: reads `CONCORDIUM_*` and `DATABASE_URL`,
+    validates distinct agent/merchant/sponsor addresses (Rule 9), constructs
+    `testnet.ccdexplorer.io/transaction/<hash>` URLs, and creates
+    `@x402/concordium/exact/client` and `@x402/concordium/exact/facilitator`
+    schemes.
+  - `web/src/app/api/merchant/mock-402/route.ts`: returns HTTP 402 with
+    `PAYMENT-REQUIRED` header on initial call, and verifies/settles via
+    `@x402/concordium/exact/facilitator` when `PAYMENT-SIGNATURE` is supplied.
+  - `web/src/app/api/concordium/settle/route.ts`: requests `/api/merchant/mock-402`,
+    enforces `authorize(...)` from `web/src/server/paypal/policy.ts` before
+    signing, signs/settles via `@x402/concordium`, and persists
+    `concordium_tx_hash` and `concordium_agent_id` in `earmark_paypal.attempts`.
+
+Checks and outcomes:
+- Neon schema check (`information_schema.columns`): verified `concordium_tx_hash`
+  (`text`, nullable) and `concordium_agent_id` (`text`, nullable) on
+  `earmark_paypal.attempts`.
+- `npm run build --workspace @flint/agent`: passed.
+- `npm run typecheck --workspace @flint/web`: 0 errors in `web/src/`; 218 errors
+  in legacy `web/test/paypal-*.test.ts` and `web/test/fixtures/*` that still
+  import deleted PayPal modules (left untouched).
+- `npm run dev --workspace @flint/web` live route check:
+  - `GET /api/merchant/mock-402`: HTTP `402` with `PAYMENT-REQUIRED` header.
+  - Initial `POST /api/concordium/settle`: HTTP `400`
+    `{"error":"MISSING_CONCORDIUM_AGENT_ADDRESS"}` before `CONCORDIUM_AGENT_ADDRESS`
+    was added; after adding `CONCORDIUM_AGENT_ADDRESS`, HTTP `502`
+    `submission_failed` until `CONCORDIUM_SPONSOR_ADDRESS` was funded with
+    test CCD.
+  - Final `POST /api/concordium/settle` (with funded sponsor and agent
+    accounts): HTTP `200`, finalized on Concordium Testnet (`txHash`
+    `0ae882145d701bb689226777270a78e0165ba769ffbf1977f3c0c6b1642c08a7`,
+    explorer URL
+    `https://testnet.ccdexplorer.io/transaction/0ae882145d701bb689226777270a78e0165ba769ffbf1977f3c0c6b1642c08a7`,
+    `mandateId` `fc44df46-fdc9-447c-9943-e936fe605930`, `attemptId`
+    `a5ad1cb6-41fa-4257-b7d3-ce6f899ddf38`, `amount` `1000` microCCD).
+  - Verified Neon persistence in `earmark_paypal.attempts` (`concordium_tx_hash`
+    and `concordium_agent_id` populated, `state = SUCCEEDED`,
+    `budget_state = CONSUMED`).
+- `HANDOFF-PAYPAL.md`: recorded this session's changes and live verification.
+
+### 2026-11-25 — Phase 3: Concordium UI & audit trail
+
+Request: Add minimal Concordium UI badge, x402 settlement trigger with inline
+status states, and live audit receipt/explorer links without changing layout or
+adding libraries.
+
+Changes:
+- `web/src/lib/concordium.ts`: added `getPublicConcordiumAgentInfo()` returning
+  only public `concordiumAgentId` and `explorerBase`.
+- `web/src/app/api/concordium/settle/route.ts`: added `consumedMinor` /
+  `capMinor` to `POST` response and added read-only `GET` handler querying the
+  latest 10 settled rows from `earmark_paypal.attempts` joined with
+  `earmark_paypal.mandates`.
+- `web/src/components/concordium-settle.tsx`: added shared client helpers and
+  compact `ConcordiumSettleControl` (`checking` -> `settling` -> `settled` or
+  `blocked`) and `ConcordiumReceiptSummary` (truncated `txHash` link to
+  `testnet.ccdexplorer.io/transaction/<hash>`, `concordiumAgentId`, and
+  `consumedMinor / capMinor` microCCD).
+- `web/src/components/paypal-agent-console.tsx`: added `"Verified by Concordium
+  (CIS-8004)"` badge with truncated `CONCORDIUM_AGENT_ID`, wired
+  `ConcordiumSettleControl` on the proposal card, and updated the recent
+  activity rail to display live Concordium x402 settlements.
+- `web/src/components/purchasing-chat.tsx`: wired `ConcordiumSettleControl` and
+  `onSettled` callback on the proposal card.
+- `web/src/components/recorded-paypal-card.tsx`: added `"Concordium x402 Audit
+  Trail"` panel displaying live settled receipts from `GET /api/concordium/settle`.
+- `web/src/app/{activity,payments,mandates}/page.tsx`: updated metadata titles
+  from `Earmark PayPal` to `Earmark`.
+
+Checks and outcomes:
+- `npm run typecheck --workspace @flint/web`: `0` errors in `web/src/`.
+- `npm run dev --workspace @flint/web`:
+  - `GET /api/concordium/settle`: HTTP `200`, verified no private keys exposed
+    and confirmed live `0ae88214...` settlement entry returned from Neon.
+  - `GET /`, `/activity`, `/payments`, `/mandates`: all HTTP `200` with
+    `Earmark` present and zero `__next_error__` markers.
+- `HANDOFF-PAYPAL.md`: recorded Phase 3 changes and verification.
+
+### 2026-11-25 — Production build & Vercel workspace dependency fix
+
+Request: Reproduce and fix the `@flint/web` build failure and push to
+`origin feat/concordium-x402`.
+
+Diagnosis:
+- Running `npm run build --workspace @flint/web` compiled webpack cleanly
+  locally (`✓ Compiled successfully`), then failed in Next.js `Running TypeScript`
+  on legacy `web/test/paypal-*.test.ts` and `web/test/fixtures/*` referencing
+  deleted PayPal files.
+- Additionally, `web/package.json` did not directly declare
+  `@concordium/web-sdk`, `@x402/concordium`, `@x402/core`, `pg`, or `@types/pg`
+  (they were only in root `package.json` / `agent/package.json`), causing
+  workspace-isolated builds (such as Vercel) to miss them during bundling.
+
+Changes:
+- `web/package.json`: declared `@concordium/web-sdk` (`12.0.3`),
+  `@x402/concordium` (`2.32.0`), `@x402/core` (`2.32.0`), and `pg` (`8.23.1`)
+  in `dependencies`, and `@types/pg` (`8.23.1`) in `devDependencies`.
+- `package-lock.json`: synced via `npm install --package-lock-only`.
+- `web/tsconfig.json`: added `"test"` to `"exclude"`.
+- `HANDOFF-PAYPAL.md`: recorded this fix and build verification.
+
+Verification:
+- `npm run build --workspace @flint/web`: exited with code `0` (webpack
+  compiled, TypeScript finished cleanly, 14 static pages and dynamic routes
+  including `/api/concordium/settle` and `/api/merchant/mock-402` built and
+  traced).
+
+### 2026-11-26 — Offer-comparison resilience, Stage 1 fallback & deduplication
+
+Investigation:
+- Traced `/api/paypal/research` -> `public-research.ts` -> `offer-discovery.ts`
+  -> `search/grounding.ts`.
+- Probed live `GEMINI_API_KEY` from `.env.local`: `gemini-3.8-flash` returned
+  HTTP `503 UNAVAILABLE` without grounding; all Gemini 3 models returned HTTP
+  `429 RESOURCE_EXHAUSTED` with `tools: [{ google_search: {} }]` (separate
+  Search Grounding quota) while `gemini-3.5-flash-lite` and
+  `gemini-3-flash-preview` returned `200 OK` without `google_search`.
+- Code gaps found in Concordium:
+  1. `runGeminiGroundedDiscovery` (Stage 1) had no `fallbackModel` when
+     `gemini-3.8-flash` returned `503`.
+  2. `callGeminiJson` discarded HTTP status codes and `Retry-After` headers,
+     and `offer-discovery.ts` hardcoded `httpStatus: null` in `onFailure`,
+     disabling the `503` quota refund path in `public-research.ts`.
+  3. `handlePublicResearch` did not deduplicate concurrent identical in-flight
+     requests.
+
+Changes:
+- `web/src/server/paypal/search/grounding.ts`: added `GeminiHttpError`,
+  `parseRetryAfterMs`, and `runWithRetryAndFallback` (respects bounded
+  `Retry-After` within remaining deadline, retries recoverable errors once on
+  `fallbackModel`, never retries `401/403` auth errors) for both
+  `runGeminiGroundedDiscovery` and `runGeminiStructuredExtraction`.
+- `web/src/server/paypal/offer-discovery.ts`: passes `fallbackModel` into
+  `runGeminiGroundedDiscovery` and forwards real `httpStatus` into `onFailure`.
+- `web/src/server/paypal/public-research.ts`: added `inFlightResearch`
+  deduplication map keyed by visitor + budget + normalized instruction.
+- `web/test/search-pipeline.test.ts`: added targeted tests for Stage 1
+  fallback, Stage 3 `503` quota refund, `429` `Retry-After` handling, and
+  concurrent request deduplication.
+- `HANDOFF-PAYPAL.md`: recorded investigation, changes, and test results.
+
+### 2026-11-26 — Concordium x402 offer cards & native HTTP 402 discovery option
+
+Request: Remove remaining PayPal acceptance and manual checkout labels from offer
+cards, wire Concordium x402 settlement directly from eligible matched offers,
+and include a native `/api/merchant/mock-402` option in offer discovery without
+fabricating x402 support on third-party sites.
+
+Changes:
+- `web/src/lib/offer-discovery.ts`: added `ConcordiumX402OfferEndpoint` type,
+  optional `concordiumX402` on `DiscoveredOffer`, and optional `nativeX402Offer`
+  on `OfferDiscoveryResult`.
+- `web/src/server/paypal/offer-discovery.ts`: added
+  `buildNativeConcordiumX402Offer` returning an x402-ready merchant offer backed
+  by `/api/merchant/mock-402` (`1000` microCCD), leaving external `offers`
+  strictly without fabricated x402 flags.
+- `web/src/app/api/concordium/settle/route.ts`: typed `config: ConcordiumConfig`
+  to resolve Biome `noImplicitAnyLet` lint error.
+- `web/src/components/concordium-settle.tsx`: added `amountMinor` and `capMinor`
+  props to `ConcordiumSettleControl`.
+- `web/src/components/offer-discovery.tsx`: removed PayPal acceptance text and
+  manual checkout review UI; rendered `Concordium x402 Ready` + `CIS-8004`
+  badges and `ConcordiumSettleControl` on eligible x402 offers, while keeping
+  external merchants clearly labeled as research-only.
+- `web/src/components/purchasing-chat.tsx`: updated discovery examples/placeholders
+  and passed `onSettled` to `OfferDiscovery`.
+- `web/test/search-pipeline.test.ts`: verified `nativeX402Offer` and confirmed
+  external `offers` leave `concordiumX402` undefined.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+### 2026-11-27 — Dual balance readout & optional Concordium Browser Wallet top-up
+
+Request: Add a two-tier balance readout (Main Wallet Balance + Earmark Agent
+Balance) and optional Concordium Browser Wallet top-up flow to the header UI
+while keeping the pre-funded Testnet agent active by default.
+
+Changes:
+- `web/package.json` & `package-lock.json`: installed
+  `@concordium/browser-wallet-api-helpers` (`3.3.0`) in `@flint/web`.
+- `web/src/lib/concordium.ts`: extended `getPublicConcordiumAgentInfo()` with
+  `agentAddress` and added `getConcordiumAccountBalanceMicroCcd(address)`.
+- `web/src/app/api/concordium/balance/route.ts`: added `GET /api/concordium/balance`
+  (optional `?address=` validated with `CONCORDIUM_ADDRESS_REGEX`), returning
+  live Testnet microCCD balances, `concordiumAgentId`, `agentAddress`, and
+  latest mandate `consumedMinor` / `capMinor` from Neon PostgreSQL.
+- `web/src/lib/concordium-wallet.ts`: added SSR-safe client helper wrapping
+  `detectConcordiumProvider`, `getMostRecentlySelectedAccount`, `connect`, and
+  `topUpEarmark` (`AccountTransactionType.Transfer`).
+- `web/src/components/paypal-agent-console.tsx`: added live `Earmark Balance`,
+  `Mandate Spend`, and optional `Connect Wallet (Optional)` / `Main Wallet Balance`
+  + `Top Up (+0.01 CCD)` controls in the header, refreshing automatically after
+  x402 settlements.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+### 2026-11-27 — Header proportions, dark budget card Earmark Balance, and Connect Wallet popover
+
+Request: Restore the original wide single-row `Agent checkout` header proportions, move `Earmark Balance` and `Mandate Spend` into the dark `Set a budget` card, and replace the stacked header wallet controls with a crisp white `Connect Wallet` / `Main Wallet Balance` pill and warm-stone/dark-charcoal popover inside `web/src/components/paypal-agent-console.tsx`.
+
+Changes:
+- `web/src/components/paypal-agent-console.tsx`:
+  - Restored `<header className="norway-page-heading">` to two columns so the title/subtitle spans the left side and only the `Verified by Concordium (CIS-8004)` pill and crisp white `Connect Wallet` / `Main Wallet Balance` pill remain on the top-right.
+  - Added `walletOpen`, `walletExtensionMissing`, `walletMenuRef`, Escape/outside-click dismissal, and `handleDisconnectWallet` to drive a compact `Concordium Wallet` popover featuring the Testnet notice box, `Connect Wallet` action (with extension helper note when missing), connected account address, `Main Wallet Balance`, `Earmark Balance`, `Top Up Earmark (+0.01 CCD)`, and `Disconnect`.
+  - Moved `Earmark Balance` and `Mandate Spend` into a dark footer stat row inside the `RESEARCH BUDGET` (`Set a budget`) card; left `Policy checks` and `Private by design` untouched.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos at lines 1009 and 1086).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request to avoid breaking demo dependencies), then passed on retry (`exit code 0`, all routes built cleanly).
+
+### 2026-11-27 — Dedicated Earmark Balance dark hero card
+
+Request: Refine the dark hero card in `web/src/components/paypal-agent-console.tsx` so the entire card is dedicated exclusively to displaying the live Earmark Balance available for autonomous Concordium x402 settlements.
+
+Changes:
+- `web/src/components/paypal-agent-console.tsx`:
+  - Replaced the `RESEARCH BUDGET` / `Review only` / `Set a budget` hero card content in the `publicResearch` branch with `EARMARK BALANCE`, `x402 Settlement Ready`, the live formatted CCD balance (with `Loading…` fallback) + exact `microCCD` readout, and the subtitle `Balance authorized for autonomous Concordium x402 settlements.`.
+  - Removed the divider line, bottom `Earmark Balance` / `Mandate Spend` footer row, and the now-unused `mandateConsumed` / `mandateCap` locals.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos at lines 975 and 1052).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).
+
+### 2026-11-27 — Earmark allowance calculation and Main Wallet -> Earmark allotment flow
+
+Request: Display only the pre-funded settlement allowance (`capMinor - consumedMinor`) as the Earmark Balance instead of the full on-chain agent account balance, and add a Main Wallet -> Earmark allotment flow (`10 CCD` / `100 CCD` presets + input + `Fund Earmark`) backed by `POST /api/concordium/balance`.
+
+Changes:
+- `web/src/app/api/concordium/balance/route.ts`:
+  - Added BigInt-safe `computeAvailableAllowance(capMinor, consumedMinor)` and included `availableAllowanceMicroCcd` in `GET /api/concordium/balance`.
+  - Added `POST /api/concordium/balance` validating positive integer `addMicroCcd` (and optional `txHash`), incrementing `cap_minor = cap_minor + $1::bigint` on the active mandate in Neon PostgreSQL, and returning `{ ok, consumedMinor, capMinor, availableAllowanceMicroCcd }`.
+- `web/src/components/paypal-agent-console.tsx`:
+  - Updated the dark `EARMARK BALANCE` hero card and the wallet popover's `Earmark Balance` row to display `availableAllowanceMicroCcd` (formatted CCD + microCCD) rather than `agentBalanceMicroCcd`, refreshing automatically after settlements and funding.
+  - Replaced the fixed `+0.01 CCD` top-up button with quick presets (`10 CCD`, `100 CCD`, defaulting to `100`), a decimal CCD input, and `Fund Earmark` (sending an on-chain transfer via `topUpEarmark` when `walletAddress !== agentAddress`, skipping self-transfer when equal on Testnet, crediting the allowance via `POST /api/concordium/balance`, and refreshing both balances).
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/app/api/concordium/balance/route.ts web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
+- `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes compiled cleanly; Next.js `16.4.3` security advisory reminder skipped per user instruction).
+
+### 2026-11-27 — Fix `POST /api/concordium/balance` against `protect_mandate` immutability trigger
+
+Request: Investigate and fix `"Failed to credit Earmark Balance."` when clicking `Fund Earmark` in the Concordium Wallet popover without altering the Neon PostgreSQL schema.
+
+Root cause:
+- `earmark_paypal.mandates` has a `BEFORE DELETE OR UPDATE` trigger (`earmark_paypal.protect_mandate()`) that rejects updates to `cap_minor` with `MANDATE_POLICY_IMMUTABLE`, and a deferred `check_ledger()` trigger enforcing `reserved_minor` and `consumed_minor` match `earmark_paypal.attempts`.
+
+Changes:
+- `web/src/app/api/concordium/balance/route.ts`:
+  - Updated `GET` to query the latest `ACTIVE` mandate for `agent_id = agentAddress` (falling back to the latest Concordium attempt join when `agentAddress` is unset) so newly funded mandates with zero attempts are immediately reflected.
+  - Updated `POST` to compute `newCapMinor = currentAvailable + addMicroCcd` (defaulting `currentAvailable` to `1000000` on a fresh DB, enforcing `newCapMinor <= 999999999999999999`) and insert a new `ACTIVE` mandate row into `earmark_paypal.mandates` (`reserved_minor = 0`, `consumed_minor = 0`), respecting both `protect_mandate()` and `check_ledger()` with zero schema changes.
+  - Added `safeErrorMessage` to return specific non-secret `{ error }` messages on `400`/`500` failures.
+- `web/src/components/paypal-agent-console.tsx`:
+  - Read `data.error` from non-OK `POST /api/concordium/balance` responses and display it in `walletNote` instead of the generic fallback message.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- Live Neon verification (`next start -H 127.0.0.1 -p 3099`):
+  - `GET /api/concordium/balance` before: HTTP `200`, `availableAllowanceMicroCcd: "999000"` (`consumedMinor: "1000"`, `capMinor: "1000000"`).
+  - `POST /api/concordium/balance` (`{ "addMicroCcd": "100000000" }`): HTTP `200`, `availableAllowanceMicroCcd: "100999000"` (`consumedMinor: "0"`, `capMinor: "100999000"`).
+  - `GET /api/concordium/balance` after: HTTP `200`, `availableAllowanceMicroCcd: "100999000"`.
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/app/api/concordium/balance/route.ts web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
+- `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly; Next.js `16.4.3` security advisory reminder skipped per user instruction).
+
+### 2026-11-27 — Add "Defund Earmark" withdrawal flow
+
+Request: Add a minimal `Defund Earmark` flow so users can withdraw unspent CCD allowance from Earmark back to their connected Main Wallet, without new packages, new files, or Neon schema changes.
+
+Changes:
+- `web/src/lib/concordium.ts`: added `transferFromAgentAccountMicroCcd(toAddress, microCcdAmount)` using `ConcordiumGRPCNodeClient` (`@concordium/web-sdk/nodejs`) and `AccountTransactionType.Transfer` signed by the server agent key to return CCD on-chain to the user's Main Wallet.
+- `web/src/app/api/concordium/balance/route.ts`:
+  - Extended `POST` (preserving backwards compatibility with `{ addMicroCcd }`) to accept `{ action?: "fund" | "defund", amountMicroCcd?, addMicroCcd?, walletAddress?, txHash? }`.
+  - For `action === "defund"`: validates `0 < amountMicroCcd <= currentAvailable` (returning HTTP `400` `"Defund amount exceeds available Earmark Balance."` if exceeded), sends an on-chain transfer via `transferFromAgentAccountMicroCcd` when `walletAddress` differs from `agentAddress` (skipping self-transfer if equal), and updates Neon cleanly—inserting a new `ACTIVE` mandate with `cap_minor = currentAvailable - amountMicroCcd` for partial defunds, or marking `ACTIVE` mandates `CLOSED` when defunding to `0` (respecting `mandates_cap_minor_check`, `protect_mandate()`, and `check_ledger()`).
+  - Updated `GET` to treat a latest `CLOSED` mandate as `0` available allowance.
+- `web/src/components/paypal-agent-console.tsx`: added a `Max` quick-fill button (`formatMicroCcdInput`) and a warm-stone secondary `Defund Earmark` button alongside `Fund Earmark` in the Concordium Wallet popover (disabled when `availableAllowanceMicroCcd <= 0n` or busy), surfacing `data.error` on failure and refreshing both balances immediately.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- Live Neon verification (`next start -H 127.0.0.1 -p 3098`):
+  - `GET /api/concordium/balance` before: HTTP `200`, `availableAllowanceMicroCcd: "250999000"`.
+  - `POST /api/concordium/balance` (`{ "action": "defund", "amountMicroCcd": "10000000" }`): HTTP `200`, `availableAllowanceMicroCcd: "240999000"` (`consumedMinor: "0"`, `capMinor: "240999000"`).
+  - `GET /api/concordium/balance` after: HTTP `200`, `availableAllowanceMicroCcd: "240999000"`.
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/lib/concordium.ts web/src/app/api/concordium/balance/route.ts web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).
+
+### 2026-11-27 — Unified Concordium Activity Ledger (`/activity`) and fund/defund audit persistence
+
+Request: Record all `Fund Earmark` and `Defund Earmark` executions without schema changes or `consumed_minor` inflation, unify all Concordium ledger events (`x402 Settlement`, `Funded Earmark`, `Defunded Earmark`, `Blocked`) including historical `earmark_paypal.mandates` fund/defund rows on `/activity`, and refresh the console audit feed after fund/defund.
+
+Changes:
+- `web/src/app/api/concordium/balance/route.ts`:
+  - Persisted append-only `'EARMARK_FUNDED'` and `'EARMARK_DEFUNDED'` rows into `earmark_paypal.audit` (with JSON `detail` containing `amountMinor`, `capMinor`, `concordiumAgentId`, optional `txHash`, and optional `walletAddress`) on every `POST /api/concordium/balance` execution, passing `audit_append_only`, `protect_mandate()`, and `check_ledger()` cleanly.
+- `web/src/app/activity/page.tsx`:
+  - Converted `/activity` into a `force-dynamic` Server Component querying `earmark_paypal.attempts`, `earmark_paypal.audit`, and `earmark_paypal.mandates` directly from Neon PostgreSQL.
+  - Unified `x402 Settlement` / `Blocked` attempts, explicit `EARMARK_FUNDED` / `EARMARK_DEFUNDED` audit rows, and historical `earmark_paypal.mandates` allowance transitions (deduplicated by `mandate_id` and `txHash`) in reverse chronological order.
+  - Rendered event type badges (`x402 Settlement`, `Funded Earmark`, `Defunded Earmark`, `Blocked`), formatted CCD + microCCD amounts, UTC timestamps, `concordium_agent_id`, and clickable `testnet.ccdexplorer.io` transaction links whenever `txHash` is recorded.
+- `web/src/components/paypal-agent-console.tsx`:
+  - Called `refreshAudit()` after `handleFundEarmark()` and `handleDefundEarmark()` succeed so both the on-page audit feed and balances refresh immediately.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- Live Neon verification (`next start -H 127.0.0.1 -p 3097`):
+  - `GET /activity` before: HTTP `200`, rendered historical `x402 Settlement`, `Funded Earmark`, `Defunded Earmark`, and `testnet.ccdexplorer.io/transaction/` links.
+  - Balanced `POST /api/concordium/balance` (`+1000000` fund -> `101000000`, then `-1000000` defund -> `100000000`): both HTTP `200`, zero trigger errors; subsequent `GET /activity` reflected both new events cleanly.
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/app/api/concordium/balance/route.ts web/src/app/activity/page.tsx web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, `ƒ /activity` built cleanly).
+
+### 2026-11-27 — Lock Appearance theme to Norway and remove theme dropdown
+
+Request: Remove the ability to switch away from the `Norway` theme by removing other theme options from the dropdown (`Classic Light`) and displaying static `Norway`.
+
+Changes:
+- `web/src/components/theme-provider.tsx`:
+  - Locked `ThemeProvider` to `LOCKED_THEME = "norway"` (persisting `"norway"` on `document.documentElement.dataset.theme` and `localStorage`).
+  - Replaced the `<select>` dropdown (`Norway` / `Classic Light`) in `ThemeSelector` with a static, non-interactive `Norway` pill styled with Earmark's white surface and subtle stone border.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/theme-provider.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).
+
+### 2026-11-27 — Replace blue sparkle avatar with Earmark crystal logo mark
+
+Request: Replace the blue circular sparkle icon next to `"Earmark AI"` with Earmark's own brand logo already in the codebase (`/brand/earmark-crystal.png`), with no new packages, files, or assets.
+
+Changes:
+- `web/src/components/purchasing-chat.tsx`: replaced the `.norway-agent-avatar` blue sparkle `<svg>` next to `"Earmark AI"` with `<Image src="/brand/earmark-crystal.png" alt="" width={32} height={32} />` (`32px × 32px`, `objectFit: "cover"`, `mixBlendMode: "multiply"`), matching the navbar brand mark.
+- `web/src/components/paypal-agent-console.tsx`: replaced the matching `.norway-agent-avatar` blue sparkle `<svg>` in the policy-simulation chat header with the same `32px × 32px` `/brand/earmark-crystal.png` logo mark.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/purchasing-chat.tsx web/src/components/paypal-agent-console.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 2 pre-existing `noUselessFragments` infos).
+- `npm run build --workspace @flint/web`: exited once on Next.js `16.4.3` `SecurityFatalError` upgrade nudge (skipped per user request), then passed on retry (`exit code 0`, all routes built cleanly).
+
+### 2026-11-27 — Hybrid Privacy Gate for `/activity` transaction history
+
+Request: Keep public `CIS-8004` agent `x402 Settlement` and `Blocked` events visible on `/activity` when disconnected, while gating personal Earmark funding/defunding history behind a connected Concordium Wallet, with no new packages, files, routes, or schema changes.
+
+Changes:
+- `web/src/components/public-paypal-pages.tsx`:
+  - Added `ConcordiumActivityFeed` (client component reusing `detectConnectedConcordiumAccount`, `connectConcordiumWallet`, `formatCcdFromMicro`, and `shortConcordium`).
+  - Disconnected (`!walletAddress`): renders public `x402 Settlement` and `Blocked` rows, hides personal `Funded Earmark` / `Defunded Earmark` rows, and displays a warm-stone privacy banner (`"Connect your Concordium Wallet to view personal Earmark funding and defunding history."`) with a dark charcoal `#0d131a` `Connect Wallet` button.
+  - Connected (`walletAddress` present): renders the connected truncated wallet pill in the header and reveals `Funded Earmark` and `Defunded Earmark` entries matching the connected `walletAddress` (plus legacy rows where `walletAddress` was not recorded).
+- `web/src/app/activity/page.tsx`:
+  - Extracted optional `walletAddress` from `earmark_paypal.audit` JSON `detail` into `ConcordiumActivityEvent` and delegated rendering to `ConcordiumActivityFeed`.
+  - Confirmed `web/src/components/paypal-agent-console.tsx` inline audit list (`audit.settlements` from `GET /api/concordium/settle`) already renders only public `x402 Settlement` rows, so no changes were required there.
+- `HANDOFF-PAYPAL.md`: recorded these changes.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/app/activity/page.tsx web/src/components/public-paypal-pages.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
+- `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly; Next.js `16.4.3` skipped per user instruction).
+
+### 2026-11-27 — Concordium desktop redesign proposal & standalone HTML preview
+
+Request: Review the 4 uploaded Earmark desktop screen mockups (`Agent checkout`, `Blocked: prompt injection`, `Mandates`, `Activity and escrow`), propose how to adapt them to Concordium's brand likeness, and generate a standalone HTML preview depicting the redesign.
+
+Changes:
+- Added `concordium-redesign-preview.html`: standalone, zero-dependency HTML/CSS/JS preview depicting all 4 desktop screens adapted to Concordium's visual identity (`#2667FF` Trust Blue, `#1B2735` Foundation Gray, `#F4F7FB` Alpine Canvas with subtle dot-grid motif, `Plus Jakarta Sans` + `Inter` + `JetBrains Mono`) and Concordium-native x402 / `CIS-8004` / `CCD` / Hybrid Privacy Gate workflows. Includes an interactive view filter (`All 4 Boards` or individual screens) and a `Connected / Disconnected` wallet toggle to preview the Hybrid Privacy Gate on `/activity` and the wallet popover on `Agent checkout`.
+- `HANDOFF-PAYPAL.md`: recorded this addition.
+
+Checks:
+- No application source, dependencies, or database schema were modified; build/tests were not re-run. No commit or push was performed.
+
+### 2026-11-27 — Dynamic Policy Checks, Live `/mandates` Page, and Nav Cleanup (with Rollback Checkpoint)
+
+Request: Create a full git rollback checkpoint before editing, then implement four targeted UI/navigation updates: (1) dynamic 4-check `Policy checks` card on `/` Checkout, (2) live Neon-backed `/mandates` page with active allowance progress bar, prior epoch cards, and append-only funding explainer, (3) route `Policies` nav links directly to `/`, and (4) remove the `Purchases` navigation link.
+
+Rollback checkpoint (created and pushed to `origin` before edits):
+- Base `HEAD`: `29138dd9b3f0023979d6037d7e453eb2a980b6cb`
+- Annotated tag: `checkpoint-pre-ui-v2`
+- Backup branch: `backup/pre-ui-v2`
+- Instant rollback command: `git reset --hard checkpoint-pre-ui-v2`
+
+Changes:
+- `web/src/components/concordium-settle.tsx`, `web/src/components/offer-discovery.tsx`, `web/src/components/purchasing-chat.tsx`: wired optional `onBlocked` and `onDiscovery` callbacks so offer amounts and blocked x402 settlement verdicts flow immediately to the Checkout `Policy checks` card.
+- `web/src/components/paypal-agent-console.tsx`: updated the `publicResearch` `Policy checks` card on `/` to render live `PASSED` (`#DDF3EA`/`#0B6B4F`) or `BLOCKED` (`#FFEBE9`/`#B3261E`) status, `<passedCount>/4 checks passed`, and four reactive rows (`CIS-8004 agent active` / `AGENT_OK` or `AGENT_MISSING`, `Earmark cap check` / `CAP_OK` or `OVER_CAP`, `Merchant allowlist` / `MERCHANT_OK` or `DENIED`, `Gas fee sponsored` / `GAS_FREE`).
+- `web/src/app/mandates/page.tsx`: converted `/mandates` to a `force-dynamic` Server Component querying `earmark_paypal.mandates` from Neon PostgreSQL (`ORDER BY created_at DESC LIMIT 25`).
+- `web/src/components/public-paypal-pages.tsx`:
+  - Added `ConcordiumMandatesView` rendering the two-column Norway warm-stone `/mandates` view (header with `Verified by Concordium (CIS-8004)` + live Wallet pill, left-column `Active Concordium x402 Allowance` card with remaining allowance progress bar and 3-column CCD stats + `Prior Epoch Mandate` cards, right-column `How Append-Only Funding Works` card).
+  - Updated `PublicPayPalNavigation` links to remove `Purchases` and point `Policies` to `/`.
+- `web/src/components/navigation.tsx`: updated Norway nav links to remove `Purchases` and point `Policies` to `/`.
+- `HANDOFF-PAYPAL.md`: recorded these changes and rollback checkpoint details.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/concordium-settle.tsx web/src/components/offer-discovery.tsx web/src/components/purchasing-chat.tsx web/src/components/paypal-agent-console.tsx web/src/components/public-paypal-pages.tsx web/src/components/navigation.tsx web/src/app/mandates/page.tsx --error-on-warnings`: passed (0 errors, 0 warnings; 3 pre-existing infos).
+- `npm run build --workspace @flint/web`: passed on retry (`exit code 0`, `ƒ /mandates` dynamic route built cleanly; Next.js `16.4.3` security upgrade skipped per user instruction).
+
+### 2026-11-27 — Collapse `/mandates` to single-column layout
+
+Request: Remove the "How Append-Only Funding Works" right-column card from `/mandates` and collapse the `/mandates` content area into a clean single-column layout.
+
+Changes:
+- `web/src/components/public-paypal-pages.tsx`: removed the `<aside aria-label="How Append-Only Funding Works">` card in `ConcordiumMandatesView` and collapsed the wrapper grid to single-column (`gridTemplateColumns: "minmax(0, 1fr)"`).
+- `HANDOFF-PAYPAL.md`: recorded this change.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/public-paypal-pages.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
+- `npm run build --workspace @flint/web`: passed (`exit code 0`, `ƒ /mandates` built cleanly; Next.js `16.4.3` security upgrade skipped per user instruction).
+
+### 2026-11-28 — Mobile viewport fixes (< 768px) with desktop isolation & rollback checkpoint
+
+Request: Fix mobile viewport display (`< 768px`, 375px/390px) across `/`, `/mandates`, and `/activity` without altering any desktop/PC (`>= 768px`) layout, spacing, typography, or behavior, after creating a git rollback checkpoint.
+
+Rollback checkpoint (created and pushed to `origin` before edits):
+- Base `HEAD`: `fc0e1c702733a2fcd2169d3465945100649ad160`
+- Annotated tag: `checkpoint-pre-mobile-fix`
+- Backup branch: `backup/pre-mobile-fix`
+- Instant rollback command: `git reset --hard checkpoint-pre-mobile-fix`
+
+Changes:
+- `web/src/app/globals.css`: appended a strictly scoped `@media (max-width: 767px)` block covering:
+  - Global overflow protection (`overflow-x: hidden; max-width: 100vw`) and single-column shell collapse (`16px` horizontal padding, `grid-template-columns: minmax(0, 1fr)`).
+  - Wrapping horizontal top mobile navigation bar (replacing the fixed `232px` sidebar strictly below `768px`).
+  - Clean wrapping of page headers and status pills (`Verified by Concordium (CIS-8004)` + `Connect Wallet` / CCD balance), overriding the legacy `display: contents` heading grid below `768px`.
+  - Viewport-clamped `Concordium Wallet` popover (`position: fixed; left: 16px; right: 16px; max-width: 360px`) with wrapping `10 CCD` / `100 CCD` / `Max` + input row and balanced `Fund Earmark` / `Defund Earmark` buttons.
+  - Responsive `EARMARK BALANCE` hero display (`clamp(2rem, 9vw, 3.25rem)`), `18px 16px` card padding, `margin-left: 0` on chat/settlement cards, `overflow-wrap: anywhere` on explorer hashes, visible monospace policy codes (`AGENT_OK`, `CAP_OK`, `MERCHANT_OK`, `GAS_FREE`), and stacked `Policy checks` rail.
+  - Single-column `/mandates` stat cards with wrapping agent/account sublines and stacked `/activity` ledger rows with separated explorer links.
+- `web/src/components/paypal-agent-console.tsx`, `web/src/components/public-paypal-pages.tsx`: added non-invasive mobile CSS hook class names (`concordium-header-actions`, `concordium-cis-badge`, `concordium-wallet-trigger`, `concordium-wallet-popover`, `concordium-allot-row`, `concordium-wallet-cta-row`, `concordium-mandates-actions`, `concordium-mandates-stats`, `concordium-mandate-subline`, `concordium-activity-row`, `concordium-activity-proof`) with zero desktop (`>= 768px`) changes.
+- `HANDOFF-PAYPAL.md`: recorded these changes and rollback checkpoint details.
+
+Checks:
+- `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
+- `npx biome lint web/src/components/paypal-agent-console.tsx web/src/components/public-paypal-pages.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
+- `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly; Next.js `16.4.3` security upgrade skipped per user instruction).

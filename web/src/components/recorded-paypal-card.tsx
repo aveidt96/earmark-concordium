@@ -1,10 +1,17 @@
 "use client";
+import { useEffect, useState } from "react";
 import {
   PUBLIC_DEMO_ONLY,
   VERIFIED_PAYPAL_AGENT_RECEIPT as receipt,
 } from "../lib/paypal-agent";
 import { useTheme } from "./theme-provider";
 import { Badge, Panel } from "./glass";
+import {
+  ConcordiumReceiptSummary,
+  fetchConcordiumAudit,
+  shortConcordium,
+  type ConcordiumAuditSnapshot,
+} from "./concordium-settle";
 
 /** Existing published evidence only. Never reads or changes financial state. */
 export function RecordedPayPalCard({
@@ -13,9 +20,41 @@ export function RecordedPayPalCard({
   view: "mandate" | "payment" | "activity";
 }) {
   const { preference } = useTheme();
+  const [audit, setAudit] = useState<ConcordiumAuditSnapshot | null>(null);
+  useEffect(() => {
+    void fetchConcordiumAudit().then((snapshot) => {
+      if (snapshot) setAudit(snapshot);
+    });
+  }, []);
   if (preference !== "norway" && !PUBLIC_DEMO_ONLY) return null;
   return (
-    <Panel className="norway-recorded-receipt">
+    <>
+      {audit && (
+        <Panel className="norway-recorded-receipt">
+          <div className="norway-card-heading">
+            <div>
+              <h2>Concordium x402 Audit Trail</h2>
+              {audit.concordiumAgentId && (
+                <p className="micro hash">
+                  Verified by Concordium (CIS-8004) ·{" "}
+                  {shortConcordium(audit.concordiumAgentId, 12, 8)}
+                </p>
+              )}
+            </div>
+            <Badge tone="success">
+              {audit.settlements.length} settled
+            </Badge>
+          </div>
+          {audit.settlements.length ? (
+            audit.settlements.map((item) => (
+              <ConcordiumReceiptSummary key={item.txHash} receipt={item} />
+            ))
+          ) : (
+            <p className="micro">No Concordium x402 settlements recorded yet.</p>
+          )}
+        </Panel>
+      )}
+      <Panel className="norway-recorded-receipt">
       <div className="norway-card-heading">
         <div>
           <h2>
@@ -76,6 +115,7 @@ export function RecordedPayPalCard({
         Read-only receipt. No replay, new authorization or live provider
         request. PayPal capture is not delivery-conditional escrow.
       </p>
-    </Panel>
+      </Panel>
+    </>
   );
 }

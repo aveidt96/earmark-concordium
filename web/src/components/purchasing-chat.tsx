@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import { isRelevantPurchasingSource } from "../lib/research-relevance";
 import { useEffect, useId, useRef, useState } from "react";
 import type { PurchasingChatResult } from "../lib/paypal-agent";
@@ -14,6 +15,7 @@ import {
   type PartialSearchSource,
 } from "../lib/offer-discovery";
 import { IncompleteOfferComparison, OfferDiscovery } from "./offer-discovery";
+import { ConcordiumSettleControl } from "./concordium-settle";
 
 const judgeErrors: Record<string, string> = {
   JUDGE_UNSUPPORTED_REQUIREMENTS:
@@ -104,16 +106,22 @@ const publicResearchErrors: Record<string, string> = {
 
 const syntheticExample = "Find weather data under $5 with a 15 minute SLA.";
 const researchExample =
-  "Find weather API plans costing less than $10 USD per month. Compare their prices, billing periods and features, and identify evidence of PayPal acceptance where available.";
+  "Find weather API plans costing less than $10 USD per month. Compare their prices, billing periods and features, and include Concordium x402 settlement options.";
 const publicResearchExample =
-  "Compare weather API plans within my research budget. Check prices, billing periods, and PayPal acceptance.";
+  "Compare weather API plans within my research budget. Check prices, billing periods, and Concordium x402 settlement options.";
 
 export function PurchasingChat({
   onEvaluation,
+  onSettled,
+  onBlocked,
+  onDiscovery,
   judgeSandbox = false,
   publicResearch = false,
 }: {
   onEvaluation?: (result: PurchasingChatResult | null) => void;
+  onSettled?: () => void;
+  onBlocked?: (errorCode: string, amountMinor: string) => void;
+  onDiscovery?: (result: OfferDiscoveryResult | null) => void;
   judgeSandbox?: boolean;
   publicResearch?: boolean;
 }) {
@@ -181,6 +189,7 @@ export function PurchasingChat({
     setError("");
     setResult(null);
     setDiscovery(null);
+    onDiscovery?.(null);
     setIncompleteComparison(null);
     onEvaluation?.(null);
     if (!login) {
@@ -314,8 +323,10 @@ export function PurchasingChat({
         if (!judgeSandbox)
           setLocalDiscoveryAvailable(body.localDiscoveryAvailable === true);
       } else {
-        if (researching) setDiscovery(body.discovery);
-        else {
+        if (researching) {
+          setDiscovery(body.discovery);
+          onDiscovery?.(body.discovery);
+        } else {
           setResult(body.evaluation);
           onEvaluation?.(body.evaluation);
         }
@@ -339,16 +350,29 @@ export function PurchasingChat({
       }
     >
       <header className="norway-card-heading">
-        <span className="norway-agent-avatar" aria-hidden="true">
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 20 20"
-            fill="#fff"
-            aria-hidden="true"
-          >
-            <path d="M10 2l1.8 5.2L17 9l-5.2 1.8L10 16l-1.8-5.2L3 9l5.2-1.8z" />
-          </svg>
+        <span
+          aria-hidden="true"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: "32px",
+            height: "32px",
+            flex: "0 0 32px",
+          }}
+        >
+          <Image
+            src="/brand/earmark-crystal.png"
+            alt=""
+            width={32}
+            height={32}
+            style={{
+              width: "32px",
+              height: "32px",
+              objectFit: "cover",
+              mixBlendMode: "multiply",
+            }}
+          />
         </span>
         <h3>
           {publicResearch
@@ -521,9 +545,8 @@ export function PurchasingChat({
           <OfferDiscovery
             result={discovery}
             researchBudgetMinor={submittedBudget}
-            assistedCheckout={
-              publicResearch || (!judgeSandbox && Boolean(csrf))
-            }
+            {...(onSettled ? { onSettled } : {})}
+            {...(onBlocked ? { onBlocked } : {})}
           />
         )}
         {result && (
@@ -619,12 +642,9 @@ export function PurchasingChat({
                 reservation or payment. A fresh active campaign and separately
                 authorized durable intent are required before checkout.
               </p>
-              {!judgeSandbox && (
-                <a href="/agent-checkout">
-                  Open existing owner checkout workflow
-                </a>
-              )}
-              <Button disabled>Payment execution disabled</Button>
+              <ConcordiumSettleControl
+                {...(onSettled ? { onSettled } : {})}
+              />
             </article>
             {result.trace && (
               <details>
@@ -658,9 +678,9 @@ export function PurchasingChat({
           onChange={(event) => setInstruction(event.target.value)}
           placeholder={
             publicResearch
-              ? "Compare weather API plans and check PayPal support…"
+              ? "Compare weather API plans within your budget…"
               : researching
-                ? "Find weather API plans under $10 per month and check PayPal support…"
+                ? "Find weather API plans under $10 per month…"
                 : "Compare approved synthetic weather-data offers within my budget…"
           }
         />

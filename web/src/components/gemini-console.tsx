@@ -5,7 +5,6 @@ import type { Hex } from "viem";
 import { useWorkspace } from "./workspace-provider";
 import { RecordedDemo } from "./recorded-demo";
 import { ExecutionConsole } from "./execution-console";
-import { AgentCheckoutPreparation } from "./agent-checkout";
 import { useTheme } from "./theme-provider";
 import { PayPalAgentConsole as PayPalPolicyConsole } from "./paypal-agent-console";
 import { Button, Icon } from "./glass";
@@ -508,21 +507,7 @@ function LiveGemini({ controls }: { controls: ReactNode }) {
   );
 }
 export function PayPalAgentConsole({ controls }: { controls?: ReactNode }) {
-  return (
-    <PayPalPolicyConsole
-      controls={controls}
-      renderPreparation={(preparationControls) => (
-        <ExecutionConsole
-          mandate={undefined}
-          run={undefined}
-          payment={undefined}
-          source="Owner-authenticated Gemini checkout preparation · Synthetic catalog · No payment execution"
-          controls={preparationControls}
-          content={<AgentCheckoutPreparation />}
-        />
-      )}
-    />
-  );
+  return <PayPalPolicyConsole controls={controls} />;
 }
 
 export function ExecutionWorkspace({

@@ -33,7 +33,14 @@ const nextConfig: NextConfig = {
     "/api/workspace": ["../agent/dist/**/*", "../agent/package.json"],
     "/api/workspace/*": ["../agent/dist/**/*", "../agent/package.json"],
   },
-  serverExternalPackages: ["@flint/agent", "viem"],
+  serverExternalPackages: [
+    "@flint/agent",
+    "viem",
+    "@x402/concordium",
+    "@x402/core",
+    "@concordium/web-sdk",
+    "pg",
+  ],
   // Generated local state and secret files are never deployment inputs.
   outputFileTracingExcludes: {
     "*": [

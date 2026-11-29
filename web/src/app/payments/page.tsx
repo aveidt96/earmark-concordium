@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { PublicPayPalStatusPage } from "../../components/public-paypal-pages";
 export const metadata: Metadata = {
-  title: { absolute: "Payments | Earmark PayPal" },
+  title: { absolute: "Payments | Earmark" },
 };
 export default async function Page() {
   if (process.env.NEXT_PUBLIC_DEMO_ONLY === "true")

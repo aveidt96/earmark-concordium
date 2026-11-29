@@ -401,6 +401,11 @@ const safeInstructionErrors = new Set([
   "OUTBOUND_PAYLOAD_REJECTED",
 ]);
 
+const inFlightResearch = new Map<
+  string,
+  Promise<{ body: object; status: number }>
+>();
+
 export async function handlePublicResearch(
   request: Request,
   env: Env = process.env,
@@ -457,120 +462,138 @@ export async function handlePublicResearch(
     .update(window.day)
     .update(address)
     .digest("hex");
-  const admitted = await runQuotaOperation(
-    window,
-    (attempt) =>
-      reserve(visitor, env.EARMARK_RESEARCH_DATABASE_URL ?? "", attempt),
-    "public-research: quota storage unavailable",
-  );
-  if (admitted === null)
-    return json({ error: "PUBLIC_RESEARCH_QUOTA_UNAVAILABLE" }, 503);
-  if (!admitted) return json({ error: "PUBLIC_RESEARCH_LIMIT_REACHED" }, 429);
+  const dedupeKey = `${visitor}:${payload.budgetMinor}:${payload.instruction.trim().toLowerCase()}`;
+  const existing = inFlightResearch.get(dedupeKey);
+  if (existing) {
+    const shared = await existing;
+    return json(shared.body, shared.status);
+  }
 
-  const provider: {
-    failure?: ResearchStageFailure;
-    comparison?: PartialComparisonContext | undefined;
-  } = {};
-  try {
-    const discovery = await discover(
-      payload.instruction,
-      {
-        ...env,
-        EARMARK_OFFER_DISCOVERY_ENABLED: "true",
-        EARMARK_GEMINI_ENABLED: "true",
-        AI_ENABLE_NETWORK: "true",
-      },
-      undefined,
-      payload.budgetMinor,
-      {
-        deadlineAt,
-        onPlan(info) {
-          console.info("public-research: planned search queries", info);
-        },
-        onRetrievalSummary(info) {
-          console.info("public-research: retrieval summary", info);
-        },
-        onEvidenceGap(counts) {
-          console.info(
-            "public-research: official provider evidence gap",
-            counts,
-          );
-        },
-        onFailure(failure, comparisonContext) {
-          provider.failure = failure;
-          provider.comparison = comparisonContext;
-          console.warn("public-research: provider stage failed", failure);
-        },
-        onComparisonRetry(info) {
-          console.info("public-research: retrying offer comparison", info);
-        },
-        onComparisonFallback(info) {
-          console.info(
-            "public-research: falling back for offer comparison",
-            info,
-          );
-        },
-      },
+  const execute = (async (): Promise<{ body: object; status: number }> => {
+    const admitted = await runQuotaOperation(
+      window,
+      (attempt) =>
+        reserve(visitor, env.EARMARK_RESEARCH_DATABASE_URL ?? "", attempt),
+      "public-research: quota storage unavailable",
     );
-    return json({ discovery });
-  } catch (error) {
-    if (error instanceof PaymentError && safeInstructionErrors.has(error.code))
-      return json({ error: "INVALID_RESEARCH_REQUEST" }, 400);
-    const failure = provider.failure;
-    const timedOut =
-      failure?.classification === "deadline_exhausted" ||
-      failure?.classification === "local_timeout" ||
-      failure?.classification === "upstream_timeout";
-    const comparisonUnavailable =
-      failure?.stage === "offer_analysis" && failure.httpStatus === 503;
-    const recoverablePartialComparison =
-      failure?.stage === "offer_analysis" &&
-      (timedOut ||
-        comparisonUnavailable ||
-        failure.classification === "transport" ||
-        failure.classification === "invalid_response" ||
-        (failure.classification === "upstream_http" &&
-          failure.httpStatus !== 429 &&
-          failure.httpStatus !== 401 &&
-          failure.httpStatus !== 403));
-    if (comparisonUnavailable) {
-      const timeLeft = Math.floor(deadlineAt - performance.now());
-      if (timeLeft > 0)
-        await runQuotaOperation(
-          window,
-          (attempt) => refund(visitor, attempt),
-          "public-research: quota refund unavailable",
-          Math.min(QUOTA_TIMEOUT_MS, timeLeft),
+    if (admitted === null)
+      return { body: { error: "PUBLIC_RESEARCH_QUOTA_UNAVAILABLE" }, status: 503 };
+    if (!admitted)
+      return { body: { error: "PUBLIC_RESEARCH_LIMIT_REACHED" }, status: 429 };
+
+    const provider: {
+      failure?: ResearchStageFailure;
+      comparison?: PartialComparisonContext | undefined;
+    } = {};
+    try {
+      const discovery = await discover(
+        payload.instruction,
+        {
+          ...env,
+          EARMARK_OFFER_DISCOVERY_ENABLED: "true",
+          EARMARK_GEMINI_ENABLED: "true",
+          AI_ENABLE_NETWORK: "true",
+        },
+        undefined,
+        payload.budgetMinor,
+        {
+          deadlineAt,
+          onPlan(info) {
+            console.info("public-research: planned search queries", info);
+          },
+          onRetrievalSummary(info) {
+            console.info("public-research: retrieval summary", info);
+          },
+          onEvidenceGap(counts) {
+            console.info(
+              "public-research: official provider evidence gap",
+              counts,
+            );
+          },
+          onFailure(failure, comparisonContext) {
+            provider.failure = failure;
+            provider.comparison = comparisonContext;
+            console.warn("public-research: provider stage failed", failure);
+          },
+          onComparisonRetry(info) {
+            console.info("public-research: retrying offer comparison", info);
+          },
+          onComparisonFallback(info) {
+            console.info(
+              "public-research: falling back for offer comparison",
+              info,
+            );
+          },
+        },
+      );
+      return { body: { discovery }, status: 200 };
+    } catch (error) {
+      if (error instanceof PaymentError && safeInstructionErrors.has(error.code))
+        return { body: { error: "INVALID_RESEARCH_REQUEST" }, status: 400 };
+      const failure = provider.failure;
+      const timedOut =
+        failure?.classification === "deadline_exhausted" ||
+        failure?.classification === "local_timeout" ||
+        failure?.classification === "upstream_timeout";
+      const comparisonUnavailable =
+        failure?.stage === "offer_analysis" && failure.httpStatus === 503;
+      const recoverablePartialComparison =
+        failure?.stage === "offer_analysis" &&
+        (timedOut ||
+          comparisonUnavailable ||
+          failure.classification === "transport" ||
+          failure.classification === "invalid_response" ||
+          (failure.classification === "upstream_http" &&
+            failure.httpStatus !== 429 &&
+            failure.httpStatus !== 401 &&
+            failure.httpStatus !== 403));
+      if (comparisonUnavailable) {
+        const timeLeft = Math.floor(deadlineAt - performance.now());
+        if (timeLeft > 0)
+          await runQuotaOperation(
+            window,
+            (attempt) => refund(visitor, attempt),
+            "public-research: quota refund unavailable",
+            Math.min(QUOTA_TIMEOUT_MS, timeLeft),
+          );
+      }
+      if (recoverablePartialComparison && provider.comparison) {
+        const results = provider.comparison.results.filter((source) =>
+          isRelevantPurchasingSource(source, payload.instruction),
         );
+        const incompleteComparison: IncompleteComparison = {
+          instruction: payload.instruction,
+          reason: timedOut ? "timeout" : "unavailable",
+          sources: results.map((source) => source.url),
+          results,
+          retrievedAt: provider.comparison.retrievedAt,
+        };
+        return { body: { incompleteComparison }, status: 200 };
+      }
+      if (failure && timedOut)
+        return { body: { error: stageTimeouts[failure.stage] }, status: 504 };
+      const code =
+        error instanceof PaymentError || error instanceof AgentError
+          ? error.code
+          : "";
+      if (Object.hasOwn(providerFailures, code)) {
+        const reason = providerFailures[code as keyof typeof providerFailures];
+        if (!failure) console.warn("public-research:", code);
+        return {
+          body: { error: reason },
+          status: reason === "PUBLIC_RESEARCH_TIMEOUT" ? 504 : 502,
+        };
+      }
+      if (!failure) console.warn("public-research: backend unavailable");
+      return { body: { error: "PUBLIC_RESEARCH_UNAVAILABLE" }, status: 502 };
     }
-    if (recoverablePartialComparison && provider.comparison) {
-      const results = provider.comparison.results.filter((source) =>
-        isRelevantPurchasingSource(source, payload.instruction),
-      );
-      const incompleteComparison: IncompleteComparison = {
-        instruction: payload.instruction,
-        reason: timedOut ? "timeout" : "unavailable",
-        sources: results.map((source) => source.url),
-        results,
-        retrievedAt: provider.comparison.retrievedAt,
-      };
-      return json({ incompleteComparison });
-    }
-    if (failure && timedOut)
-      return json({ error: stageTimeouts[failure.stage] }, 504);
-    const code =
-      error instanceof PaymentError || error instanceof AgentError
-        ? error.code
-        : "";
-    if (Object.hasOwn(providerFailures, code)) {
-      const reason = providerFailures[code as keyof typeof providerFailures];
-      if (!failure) console.warn("public-research:", code);
-      return json(
-        { error: reason },
-        reason === "PUBLIC_RESEARCH_TIMEOUT" ? 504 : 502,
-      );
-    }
-    if (!failure) console.warn("public-research: backend unavailable");
-    return json({ error: "PUBLIC_RESEARCH_UNAVAILABLE" }, 502);
+  })();
+
+  inFlightResearch.set(dedupeKey, execute);
+  try {
+    const result = await execute;
+    return json(result.body, result.status);
+  } finally {
+    inFlightResearch.delete(dedupeKey);
   }
 }

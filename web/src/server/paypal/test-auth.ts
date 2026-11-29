@@ -2,7 +2,6 @@ import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { type Principal, parse, PaymentError } from "./domain";
-import type { TestCheckoutConfig } from "./test-config";
 
 const cookieName = "earmark_paypal_test_session";
 export type LocalOwnerAuthConfig = {
@@ -36,7 +35,7 @@ const same = (a: string, b: string) => {
 
 /** One allowlisted local test owner; no owner/agent/role supplied by the browser is accepted. */
 export class TestOwnerAuth<
-  C extends LocalOwnerAuthConfig = TestCheckoutConfig,
+  C extends LocalOwnerAuthConfig = LocalOwnerAuthConfig,
 > {
   private attempts: number[] = [];
   private revoked = new Map<string, number>();

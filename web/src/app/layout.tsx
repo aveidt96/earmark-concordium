@@ -18,24 +18,24 @@ export const metadata: Metadata = {
         : "http://127.0.0.1:3000"),
   ),
   title: {
-    default: "Earmark PayPal — Every payment has a purpose.",
-    template: "%s | Earmark PayPal",
+    default: "Earmark — Every payment has a purpose.",
+    template: "%s | Earmark",
   },
-  applicationName: "Earmark PayPal",
+  applicationName: "Earmark",
   description: publicMode
     ? researchDescription
-    : "Purpose-bound authorization for AI agents, with a separate controlled buyer-approved Sandbox checkout and preserved legacy security demonstrations.",
+    : "Purpose-bound authorization for AI agents on Concordium x402 testnet.",
   openGraph: {
     type: "website",
-    siteName: "Earmark PayPal",
-    title: "Earmark PayPal — Every payment has a purpose.",
+    siteName: "Earmark",
+    title: "Earmark — Every payment has a purpose.",
     description: publicMode
       ? researchDescription
-      : "Task-scoped spending authority for AI agents. PayPal Sandbox integration in preparation; original Earmark demonstrations preserved.",
+      : "Task-scoped spending authority for AI agents on Concordium x402 testnet.",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Earmark PayPal — Every payment has a purpose.",
+    title: "Earmark — Every payment has a purpose.",
   },
   robots: { index: false, follow: false },
 };
@@ -63,7 +63,7 @@ export default async function RootLayout({
           {publicMode ? (
             <>
               <span className="classic-label">
-                Earmark PayPal · Merchant research and budget review. Payment
+                Earmark · Merchant research and budget review. Payment
                 execution is disabled.
               </span>
               <span className="norway-label">
@@ -71,7 +71,7 @@ export default async function RootLayout({
               </span>
             </>
           ) : (
-            "Earmark PayPal · Controlled, buyer-approved Sandbox checkout is isolated at /paypal-test. Main-workspace wallet actions and recorded payment evidence belong to the preserved legacy EVM application."
+            "Earmark · Purpose-bound agent spending on Concordium x402 testnet."
           )}
         </p>
         {Notices && <Notices />}
@@ -87,7 +87,7 @@ export default async function RootLayout({
             <>
               <p>Purpose-bound payments for autonomous agents.</p>
               <span>
-                PayPal AI Hackathon · Sandbox integration in preparation.
+                Concordium x402 Testnet · Sponsored transactions.
               </span>
               <span>
                 The agent chooses. The mandate constrains. Delivery settles.

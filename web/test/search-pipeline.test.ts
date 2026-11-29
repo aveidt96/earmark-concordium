@@ -5,6 +5,11 @@ import {
   discoverOffers,
   discoveryInstruction,
 } from "../src/server/paypal/offer-discovery";
+import {
+  parseRetryAfterMs,
+  runGeminiGroundedDiscovery,
+  runGeminiStructuredExtraction,
+} from "../src/server/paypal/search/grounding";
 import { handlePublicResearch } from "../src/server/paypal/public-research";
 import { safePublicMerchantUrl } from "../src/server/paypal/search/guard";
 import {
@@ -283,6 +288,18 @@ describe("gemini-fix hybrid search pipeline", () => {
     expect(result.ownerAuthorized).toBe(false);
     expect(result.persisted).toBe(false);
     expect(result.fundsReserved).toBe(false);
+    expect(result.nativeX402Offer).toMatchObject({
+      provider: "Earmark Concordium x402 Merchant",
+      reviewFit: "matches",
+      concordiumX402: {
+        enabled: true,
+        endpoint: "/api/merchant/mock-402",
+        amountMicroCcd: "1000",
+        asset: "CCD",
+      },
+    });
+    expect(result.offers[0]?.concordiumX402).toBeUndefined();
+    expect(result.offers[1]?.concordiumX402).toBeUndefined();
   });
 
   it("falls back automatically to Brave Search when Gemini google_search is unavailable", async () => {
@@ -431,5 +448,293 @@ describe("gemini-fix hybrid search pipeline", () => {
       warn.mockRestore();
       info.mockRestore();
     }
+  });
+
+  it("falls back in Stage 1 when primary model returns 503 and refunds quota on Stage 3 503 exhaustion", async () => {
+    const pricingUrl = "https://wind.example/pricing";
+    const modelsCalled: string[] = [];
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.includes(":generateContent")) {
+        const modelMatch = /\/models\/([^:]+):generateContent/.exec(url);
+        const model = modelMatch?.[1] ?? "";
+        modelsCalled.push(model);
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        if (body.tools?.[0]?.google_search) {
+          if (model === "gemini-3.8-flash") {
+            return new Response("{}", { status: 503 });
+          }
+          return geminiJsonResponse({
+            candidates: [
+              {
+                provider: "WindCo",
+                url: pricingUrl,
+                title: "WindCo Pricing",
+                summary: "Pro plan $8.00 USD per month.",
+              },
+            ],
+          });
+        }
+        return geminiJsonResponse({
+          offers: [
+            {
+              provider: "WindCo",
+              service: "Pro plan",
+              priceMinor: "800",
+              currency: "USD",
+              billingPeriod: "month",
+              features: ["100 req/s"],
+              availability: null,
+              delivery: null,
+              slaMinutes: null,
+              paypal: "unknown",
+              paypalEvidence: null,
+              sourceUrls: [pricingUrl],
+            },
+          ],
+        });
+      }
+      if (url === pricingUrl) {
+        return new Response(
+          "<html><head><title>WindCo Pricing</title></head><body><p>Pro plan $8.00 USD per month. 100 req/s.</p></body></html>",
+          { status: 200, headers: { "Content-Type": "text/html" } },
+        );
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const result = await discoverOffers(
+      "Find wind API plans under $10",
+      baseEnv,
+      fetcher,
+      1000,
+    );
+    expect(modelsCalled.slice(0, 2)).toEqual([
+      "gemini-3.8-flash",
+      "gemini-3.5-flash-lite",
+    ]);
+    expect(result.offers[0]).toMatchObject({
+      provider: "WindCo",
+      priceMinor: "800",
+      pricing: { status: "source-matched" },
+    });
+
+    // Verify 503 in Stage 3 triggers refund via real httpStatus propagation.
+    const origin = "https://preview.example.com";
+    const publicEnv = {
+      ...baseEnv,
+      NEXT_PUBLIC_DEMO_ONLY: "true",
+      EARMARK_PUBLIC_DEMO_ONLY: "true",
+      EARMARK_PUBLIC_RESEARCH_ENABLED: "true",
+      EARMARK_PUBLIC_RESEARCH_ORIGIN: origin,
+      EARMARK_RESEARCH_DATABASE_URL: "offline-quota-url",
+      EARMARK_RESEARCH_QUOTA_SECRET: "b".repeat(64),
+      VERCEL: "1",
+    };
+    const refundSpy = vi.fn(async () => true);
+    const out503Fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.includes(":generateContent")) {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        if (body.tools?.[0]?.google_search) {
+          return geminiJsonResponse({
+            candidates: [
+              {
+                provider: "WindCo",
+                url: pricingUrl,
+                title: "WindCo Pricing",
+                summary: "Pro plan $8.00 USD per month.",
+              },
+            ],
+          });
+        }
+        return new Response("{}", { status: 503 });
+      }
+      if (url === pricingUrl) {
+        return new Response(
+          "<html><head><title>WindCo Pricing</title></head><body><p>Pro plan $8.00 USD per month.</p></body></html>",
+          { status: 200, headers: { "Content-Type": "text/html" } },
+        );
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const res = await handlePublicResearch(
+        new Request(`${origin}/api/paypal/research`, {
+          method: "POST",
+          headers: {
+            Host: new URL(origin).host,
+            Origin: origin,
+            "Content-Type": "application/json",
+            "x-vercel-forwarded-for": "192.0.2.50",
+          },
+          body: JSON.stringify({
+            instruction: "Find wind API plans under $10",
+            budgetMinor: 1000,
+          }),
+        }),
+        publicEnv,
+        async () => true,
+        (instruction, configuredEnv, _, budget, timing) =>
+          discoverOffers(
+            instruction,
+            configuredEnv,
+            out503Fetcher,
+            budget,
+            timing,
+          ),
+        refundSpy,
+      );
+      expect(res.status).toBe(200);
+      expect(refundSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+      info.mockRestore();
+    }
+  });
+
+  it("handles Gemini 429 Retry-After safely within deadline and fails cleanly when exhausted", async () => {
+    expect(parseRetryAfterMs("2")).toBe(2000);
+    expect(parseRetryAfterMs("0")).toBeNull();
+
+    const sleepSpy = vi.fn(async () => {});
+    let attempts = 0;
+    const retryFetcher = vi.fn<typeof fetch>(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return new Response("{}", {
+          status: 429,
+          headers: { "Retry-After": "1" },
+        });
+      }
+      return geminiJsonResponse({
+        candidates: [
+          {
+            provider: "SkyCo",
+            url: "https://sky.example/pricing",
+            title: "SkyCo Pricing",
+            summary: "$5.00 USD per month.",
+          },
+        ],
+      });
+    });
+
+    const recovered = await runGeminiGroundedDiscovery({
+      instruction: "Find sky API under $10",
+      budgetMinor: 1000,
+      apiKey: "offline-key",
+      model: "gemini-3.8-flash",
+      fallbackModel: "gemini-3.5-flash-lite",
+      timeoutMs: 20000,
+      fetcher: retryFetcher,
+      sleep: sleepSpy,
+    });
+    expect(sleepSpy).toHaveBeenCalledWith(1000);
+    expect(recovered.candidates).toHaveLength(1);
+
+    // Exhausted 429 without Retry-After falls back once to fallbackModel and maps to 502 PUBLIC_RESEARCH_ANALYSIS_UNAVAILABLE when both 429.
+    const exhaustedFetcher = vi.fn<typeof fetch>(
+      async () => new Response("{}", { status: 429 }),
+    );
+    await expect(
+      runGeminiStructuredExtraction({
+        instruction: "Find sky API under $10",
+        budgetMinor: 1000,
+        pages: [
+          {
+            url: "https://sky.example/pricing",
+            title: "SkyCo",
+            text: "$5.00 USD per month",
+            fetchedLive: true,
+          },
+        ],
+        apiKey: "offline-key",
+        model: "gemini-3.5-flash-lite",
+        fallbackModel: "gemini-3.8-flash",
+        timeoutMs: 20000,
+        fetcher: exhaustedFetcher,
+        sleep: sleepSpy,
+      }),
+    ).rejects.toThrow("MODEL_RATE_LIMITED");
+    expect(exhaustedFetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("deduplicates concurrent identical requests in handlePublicResearch", async () => {
+    const origin = "https://preview.example.com";
+    const publicEnv = {
+      ...baseEnv,
+      NEXT_PUBLIC_DEMO_ONLY: "true",
+      EARMARK_PUBLIC_DEMO_ONLY: "true",
+      EARMARK_PUBLIC_RESEARCH_ENABLED: "true",
+      EARMARK_PUBLIC_RESEARCH_ORIGIN: origin,
+      EARMARK_RESEARCH_DATABASE_URL: "offline-quota-url",
+      EARMARK_RESEARCH_QUOTA_SECRET: "c".repeat(64),
+      VERCEL: "1",
+    };
+
+    const reserveSpy = vi.fn(async () => true);
+    let releaseDiscover!: () => void;
+    const discoverGate = new Promise<void>((resolve) => {
+      releaseDiscover = resolve;
+    });
+    const discoverSpy = vi.fn(async () => {
+      await discoverGate;
+      return {
+        source: "LIVE_GEMINI_GROUNDED" as const,
+        instruction: "Find weather API under $10",
+        retrievedAt: new Date().toISOString(),
+        officialProviders: [],
+        providerCandidates: [],
+        offers: [],
+        reviewRecommendation: null,
+        summary: "ok",
+        searchSuggestions: "",
+        evidence: {
+          httpStatus: 200,
+          durationMs: 10,
+          modelTurns: 2,
+          searchProvider: "gemini-google-search" as const,
+          searchRequests: 1,
+          searchResultsCount: 1,
+          paymentSearchResultsCount: 0,
+          collectorModel: "gemini-3.5-flash-lite",
+          collectedTool: "reportDiscoveredOffers" as const,
+          citedSourceCount: 0,
+          outboundGuardPassed: true,
+        },
+        proposal: null,
+        ownerAuthorized: false,
+        persisted: false,
+        fundsReserved: false,
+      };
+    });
+
+    const makeReq = () =>
+      new Request(`${origin}/api/paypal/research`, {
+        method: "POST",
+        headers: {
+          Host: new URL(origin).host,
+          Origin: origin,
+          "Content-Type": "application/json",
+          "x-vercel-forwarded-for": "192.0.2.77",
+        },
+        body: JSON.stringify({
+          instruction: "Find weather API under $10",
+          budgetMinor: 1000,
+        }),
+      });
+
+    const p1 = handlePublicResearch(makeReq(), publicEnv, reserveSpy, discoverSpy);
+    const p2 = handlePublicResearch(makeReq(), publicEnv, reserveSpy, discoverSpy);
+    await Promise.resolve();
+    releaseDiscover();
+    const [r1, r2] = await Promise.all([p1, p2]);
+
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(reserveSpy).toHaveBeenCalledTimes(1);
+    expect(discoverSpy).toHaveBeenCalledTimes(1);
   });
 });
