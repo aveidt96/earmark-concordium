@@ -99,7 +99,7 @@ export function getConcordiumMerchantConfig(): ConcordiumMerchantConfig {
 
   const explorerBase = (
     process.env.CONCORDIUM_EXPLORER_BASE?.trim() ||
-    "https://testnet.ccdexplorer.io"
+    "https://ccdexplorer.io/testnet"
   ).replace(/\/+$/, "");
 
   return {
@@ -154,7 +154,7 @@ export function buildConcordiumTxUrl(txHash: string): string {
   ensureEnvLoaded();
   const base = (
     process.env.CONCORDIUM_EXPLORER_BASE?.trim() ||
-    "https://testnet.ccdexplorer.io"
+    "https://ccdexplorer.io/testnet"
   ).replace(/\/+$/, "");
   return `${base}/transaction/${txHash}`;
 }
@@ -170,7 +170,7 @@ export function getPublicConcordiumAgentInfo(): {
     process.env.CONCORDIUM_AGENT_ID?.trim() || agentAddress;
   const explorerBase = (
     process.env.CONCORDIUM_EXPLORER_BASE?.trim() ||
-    "https://testnet.ccdexplorer.io"
+    "https://ccdexplorer.io/testnet"
   ).replace(/\/+$/, "");
   return { concordiumAgentId, agentAddress, explorerBase };
 }

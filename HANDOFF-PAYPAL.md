@@ -9804,3 +9804,59 @@ Checks:
 - `npx vitest run web/test/search-pipeline.test.ts web/test/hosted.test.ts`: passed (2 files, 17 tests).
 - `npx biome lint web/src/components/paypal-agent-console.tsx web/src/components/public-paypal-pages.tsx --error-on-warnings`: passed (0 errors, 0 warnings).
 - `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly; Next.js `16.4.3` security upgrade skipped per user instruction).
+
+### 2026-11-28 — Isolated Remotion Product Demo Video (`demo-video/`)
+
+Request: Build an isolated Remotion motion-design product demo video for Earmark (104s, 120 BPM, 30 fps) with synthesized soundtrack + frame-synced UI foley, real screens (`/`, `/mandates`, `/activity`), exact copy, Norway warm-stone palette, visual review frame inspection, and both 1920×1080 (desktop) and 1080×1920 (Instagram/X) MP4 exports, leaving `web/` and root `package.json` untouched.
+
+Changes:
+- Added isolated `demo-video/` workspace (`package.json`, `tsconfig.json`, `remotion.config.ts`, `src/timeline-data.mjs`, `src/timeline.ts`, `src/styles.css`, `src/components/EarmarkAppScreen.tsx`, `src/EarmarkDemo.tsx`, `src/Root.tsx`, `src/index.ts`, `scripts/generate-audio.mjs`, `scripts/render-review.mjs`, `scripts/render-videos.mjs`).
+- Copied local Norway fonts (`Inter Tight` + `JetBrains Mono`) and crystal brand assets into `demo-video/public/`.
+- Synthesized original 120 BPM soundtrack + 66 frame-synced UI SFX into `demo-video/public/audio/soundtrack.wav`.
+- Rendered and visually inspected review stills in `demo-video/review/` across all scenes (16:9 and 9:16), fixing cover balance wrapping, toast clipping, and 9:16 `Policy checks` camera framing before final export.
+- Exported high-quality H.264 MP4s: `demo-video/out/earmark-demo-16x9.mp4` (`1920×1080`) and `demo-video/out/earmark-demo-9x16.mp4` (`1080×1920`).
+- `HANDOFF-PAYPAL.md`: recorded this addition.
+
+Checks:
+- `npx tsc --noEmit` in `demo-video/`: passed.
+- Zero modifications to `web/`, root `package.json`, or Neon PostgreSQL. No commit or push performed.
+
+### 2026-11-29 — Installed `stageshow` skill
+
+Request: Run `npx skills add benjitaylor/skills --skill stageshow`.
+
+Changes:
+- Added `.agents/skills/stageshow/` (installed via `npx --yes skills add benjitaylor/skills --skill stageshow -y`).
+- `HANDOFF-PAYPAL.md`: recorded this addition.
+
+Checks:
+- Installation completed with `exit code 0`. No application files modified; no commit or push performed.
+
+### 2026-11-29 — Desktop-only studio-grade polish of `demo-video/` (`1920×1080`)
+
+Request: Focus exclusively on desktop (`1920×1080`, drop vertical 9:16 exports), tighten slow camera zoom-ins into snappy beat-synced moves, and polish the video to launch/standard grade applying `.agents/skills/stageshow/SKILL.md`.
+
+Changes:
+- `demo-video/src/EarmarkDemo.tsx`: replaced slow multi-second camera drifts with snappy 15-frame (`0.5s`, 1-beat) quartic ease-out camera whip-zooms and calm steady holds; upgraded window frame to authentic macOS browser chrome (`earmark-concordium.vercel.app`, `/mandates`, `/activity` dynamic URL bar, traffic lights, multi-layered studio shadow); moved slide-in toast notifications to the outer bezel so they never clip.
+- `demo-video/src/components/EarmarkAppScreen.tsx`: upgraded touch cursor to a crisp macOS SVG pointer with emerald tap ripple; added spring entrance animations for the `Concordium Wallet` popover, `NordicWeather API` offer card, and prompt-injection card; added button press depression (`scale(0.95)`) on clicks and a subtle micro-shake on the red `Policy checks` `BLOCKED` rejection; calibrated pointer click coordinates dead-center on all buttons.
+- `demo-video/src/Root.tsx`, `demo-video/scripts/render-review.mjs`, `demo-video/scripts/render-videos.mjs`: focused exclusively on `EarmarkDemo16x9` (`1920×1080`, `H.264 CRF 16`, `AAC 192k`).
+- `HANDOFF-PAYPAL.md`: recorded these updates.
+
+Checks:
+- `npx tsc --noEmit` in `demo-video/`: passed.
+- Visually inspected `demo-video/review/v2-*.png` stills before final export.
+- Re-exported `demo-video/out/earmark-demo-16x9.mp4` (`exit code 0`). Zero changes to `web/`, root `package.json`, or Neon PostgreSQL. No commit or push performed.
+
+### 2026-11-30 — Use canonical `ccdexplorer.io/testnet` transaction URLs
+
+Request: Update the Concordium Testnet explorer base URL across the repository from `https://testnet.ccdexplorer.io` (`testnet.ccdexplorer.io`) to `https://ccdexplorer.io/testnet` (`ccdexplorer.io/testnet`), verify with `git diff` and `npm run build --workspace @flint/web`, commit and push to `origin feat/concordium-x402`, and sync `origin main`.
+
+Changes:
+- `web/src/lib/concordium.ts`: replaced all three fallback defaults `"https://testnet.ccdexplorer.io"` with `"https://ccdexplorer.io/testnet"`.
+- `.env.example`, `web/.env.example`: updated `CONCORDIUM_EXPLORER_BASE` template value to `https://ccdexplorer.io/testnet`.
+- `README.md`: updated `testnet.ccdexplorer.io` reference to `ccdexplorer.io/testnet`.
+- `HANDOFF-PAYPAL.md`: recorded this change.
+
+Checks:
+- `git diff` verified only the explorer URL string changed in code/docs/templates.
+- `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly).
