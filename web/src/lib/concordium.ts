@@ -343,14 +343,14 @@ export async function verifyFinalizedCcdTransfer(params: {
     timeoutMs,
   );
   const { summary } = outcome;
-  if (summary.type !== TransactionSummaryType.AccountTransaction) {
-    return { ok: false, error: "TX_NOT_ACCOUNT_TRANSFER" };
+  if (!summary) {
+    throw new Error("Transaction summary not available yet.");
   }
-  if (
-    summary.transactionType !== TransactionKindString.Transfer &&
-    summary.transactionType !== TransactionKindString.TransferWithMemo
-  ) {
-    return { ok: false, error: "TX_NOT_CCD_TRANSFER" };
+  if (summary.type !== TransactionSummaryType.AccountTransaction) {
+    throw new Error("Transaction is not an account transaction.");
+  }
+  if (summary.transactionType !== TransactionKindString.Transfer) {
+    throw new Error("Transaction is not a standard CCD transfer.");
   }
   if (
     !AccountAddress.equals(
