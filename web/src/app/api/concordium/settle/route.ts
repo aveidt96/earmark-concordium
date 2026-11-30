@@ -9,11 +9,13 @@ import { z } from "zod";
 import {
   buildConcordiumTxUrl,
   createConcordiumClientScheme,
+  ensureOwnerAddressColumns,
   getConcordiumConfig,
   getDatabaseUrl,
   getPublicConcordiumAgentInfo,
   type ConcordiumConfig,
 } from "../../../../lib/concordium";
+import { getAuthenticatedOwnerAddress } from "../../../../lib/concordium-session";
 import {
   PaymentError,
   fingerprint,
@@ -38,6 +40,14 @@ const settleBodySchema = z.strictObject({
 export async function POST(request: Request) {
   let pool: pg.Pool | undefined;
   try {
+    const ownerAddress = await getAuthenticatedOwnerAddress();
+    if (!ownerAddress) {
+      return Response.json(
+        { error: "UNAUTHORIZED" },
+        { status: 401, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     const rawText = await request.text();
     const parsedBody = rawText.trim()
       ? settleBodySchema.safeParse(JSON.parse(rawText))
@@ -63,14 +73,54 @@ export async function POST(request: Request) {
       );
     }
     const amountMinor = parsedBody.data.amountMinor ?? "1000";
-    const capMinor = parsedBody.data.capMinor ?? "1000000";
-    const perTransactionMinor =
-      parsedBody.data.perTransactionMinor ?? "100000";
-    const allowedMerchants = parsedBody.data.allowedMerchants ?? [
-      config.merchantAddress,
-    ];
 
-    // 1. Call /api/merchant/mock-402 to obtain the HTTP 402 PAYMENT-REQUIRED challenge.
+    // 1. Load authenticated owner_address's active mandate from Neon.
+    pool = new pg.Pool({ connectionString: getDatabaseUrl() });
+    await ensureOwnerAddressColumns(pool);
+
+    const mandateRes = await pool.query<{
+      id: string;
+      owner_id: string;
+      agent_id: string;
+      currency: string;
+      cap_minor: string;
+      per_transaction_minor: string;
+      reserved_minor: string;
+      consumed_minor: string;
+      status: string;
+      expires_at: Date;
+      created_at: Date;
+    }>(
+      `SELECT id::text, owner_id, agent_id, currency, cap_minor::text,
+              per_transaction_minor::text, reserved_minor::text, consumed_minor::text,
+              status, expires_at, created_at
+       FROM earmark_paypal.mandates
+       WHERE owner_address = $1 AND status = 'ACTIVE'
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [ownerAddress],
+    );
+
+    const mandateRow = mandateRes.rows[0];
+    if (!mandateRow) {
+      return Response.json(
+        { error: "BUDGET_EXHAUSTED" },
+        { status: 403, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    const merchantRes = await pool.query<{ merchant_id: string }>(
+      `SELECT merchant_id
+       FROM earmark_paypal.approved_merchants
+       WHERE mandate_id = $1`,
+      [mandateRow.id],
+    );
+    const dbMerchants = merchantRes.rows.map((r) => r.merchant_id);
+    const allowedMerchants =
+      parsedBody.data.allowedMerchants ??
+      (dbMerchants.length > 0 ? dbMerchants : [config.merchantAddress]);
+
+    // 2. Call /api/merchant/mock-402 to obtain the HTTP 402 PAYMENT-REQUIRED challenge.
     const mockUrl = new URL(
       `/api/merchant/mock-402?amount=${encodeURIComponent(amountMinor)}`,
       request.url,
@@ -100,28 +150,26 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Enforce existing deterministic spending cap & merchant allowlist BEFORE signing.
+    // 3. Enforce deterministic spending cap & merchant allowlist against owner_address's active mandate BEFORE signing.
     const now = Date.now();
-    const ownerId = `concordium-owner-${config.sponsorAddress.slice(0, 12)}`;
-    const policyAgentId = config.agentAddress;
     const actor: Principal = {
-      ownerId,
-      subjectId: policyAgentId,
+      ownerId: mandateRow.owner_id,
+      subjectId: mandateRow.agent_id,
       role: "agent",
     };
 
     const mandate: Mandate = {
-      id: randomUUID(),
-      ownerId,
-      agentId: policyAgentId,
-      currency: "USD",
-      capMinor,
-      perTransactionMinor,
-      reservedMinor: "0",
-      consumedMinor: "0",
-      status: "ACTIVE",
-      expiresAt: new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString(),
-      createdAt: new Date(now).toISOString(),
+      id: mandateRow.id,
+      ownerId: mandateRow.owner_id,
+      agentId: mandateRow.agent_id,
+      currency: mandateRow.currency as Mandate["currency"],
+      capMinor: mandateRow.cap_minor,
+      perTransactionMinor: mandateRow.per_transaction_minor,
+      reservedMinor: mandateRow.reserved_minor,
+      consumedMinor: mandateRow.consumed_minor,
+      status: mandateRow.status as Mandate["status"],
+      expiresAt: mandateRow.expires_at.toISOString(),
+      createdAt: mandateRow.created_at.toISOString(),
       merchants: allowedMerchants,
     };
 
@@ -131,7 +179,7 @@ export async function POST(request: Request) {
       purchaseKey,
       merchantId: requirements.payTo,
       amountMinor: requirements.amount,
-      currency: "USD",
+      currency: mandate.currency,
     };
 
     try {
@@ -145,7 +193,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // 3. Sign with agent key and settle via /api/merchant/mock-402 (sponsor pays fee).
+    // 4. Sign with agent key and settle via /api/merchant/mock-402 (sponsor pays fee).
     const clientScheme = createConcordiumClientScheme(config);
     const signed = await clientScheme.createPaymentPayload(2, requirements);
     const paymentPayload: PaymentPayload = {
@@ -186,42 +234,38 @@ export async function POST(request: Request) {
     const attempt = newAttempt(paymentInput, mandate, now);
     const fp = fingerprint(paymentInput);
 
-    // 4. Persist mandate + settled attempt (with concordium_tx_hash and concordium_agent_id) in Neon.
-    pool = new pg.Pool({ connectionString: getDatabaseUrl() });
+    // 5. Deduct spend from owner_address's active mandate and record settled attempt in Neon.
+    let updatedConsumedMinor = mandateRow.consumed_minor;
+    let updatedCapMinor = mandateRow.cap_minor;
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
       await client.query(
-        `INSERT INTO earmark_paypal.mandates
-          (id, owner_id, agent_id, currency, cap_minor, per_transaction_minor, reserved_minor, consumed_minor, status, expires_at, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7, $8, $9)`,
-        [
-          mandate.id,
-          mandate.ownerId,
-          mandate.agentId,
-          mandate.currency,
-          mandate.capMinor,
-          mandate.perTransactionMinor,
-          mandate.status,
-          mandate.expiresAt,
-          mandate.createdAt,
-        ],
+        `SELECT id FROM earmark_paypal.mandates
+         WHERE id = $1 AND owner_address = $2
+         FOR UPDATE`,
+        [mandate.id, ownerAddress],
       );
-      for (const merchant of mandate.merchants) {
+
+      if (!dbMerchants.includes(requirements.payTo)) {
         await client.query(
-          "INSERT INTO earmark_paypal.approved_merchants (mandate_id, merchant_id) VALUES ($1, $2)",
-          [mandate.id, merchant],
+          `INSERT INTO earmark_paypal.approved_merchants (mandate_id, merchant_id)
+           VALUES ($1, $2)
+           ON CONFLICT DO NOTHING`,
+          [mandate.id, requirements.payTo],
         );
       }
 
       await client.query(
-        "UPDATE earmark_paypal.mandates SET reserved_minor = $2 WHERE id = $1",
+        `UPDATE earmark_paypal.mandates
+         SET reserved_minor = reserved_minor + $2::numeric
+         WHERE id = $1`,
         [mandate.id, requirements.amount],
       );
       await client.query(
         `INSERT INTO earmark_paypal.attempts
-          (id, mandate_id, purchase_key, merchant_id, amount_minor, currency, state, budget_state, order_id, capture_id, create_request_id, capture_request_id, record, concordium_tx_hash, concordium_agent_id)
-         VALUES ($1, $2, $3, $4, $5, $6, 'RESERVED', 'RESERVED', NULL, NULL, $7, $8, $9, $10, $11)`,
+          (id, mandate_id, purchase_key, merchant_id, amount_minor, currency, state, budget_state, order_id, capture_id, create_request_id, capture_request_id, record, concordium_tx_hash, concordium_agent_id, owner_address)
+         VALUES ($1, $2, $3, $4, $5, $6, 'RESERVED', 'RESERVED', NULL, NULL, $7, $8, $9, $10, $11, $12)`,
         [
           attempt.id,
           mandate.id,
@@ -234,6 +278,7 @@ export async function POST(request: Request) {
           JSON.stringify({ ...attempt, fingerprint: fp }),
           txHash,
           config.agentId,
+          ownerAddress,
         ],
       );
 
@@ -245,10 +290,22 @@ export async function POST(request: Request) {
         updatedAt: new Date().toISOString(),
       };
 
-      await client.query(
-        "UPDATE earmark_paypal.mandates SET reserved_minor = 0, consumed_minor = $2 WHERE id = $1",
+      const updated = await client.query<{
+        consumed_minor: string;
+        cap_minor: string;
+      }>(
+        `UPDATE earmark_paypal.mandates
+         SET reserved_minor = reserved_minor - $2::numeric,
+             consumed_minor = consumed_minor + $2::numeric
+         WHERE id = $1
+         RETURNING consumed_minor::text, cap_minor::text`,
         [mandate.id, requirements.amount],
       );
+      if (updated.rows[0]) {
+        updatedConsumedMinor = updated.rows[0].consumed_minor;
+        updatedCapMinor = updated.rows[0].cap_minor;
+      }
+
       await client.query(
         `UPDATE earmark_paypal.attempts
          SET state = 'SUCCEEDED', budget_state = 'CONSUMED', record = $2, updated_at = clock_timestamp()
@@ -256,8 +313,9 @@ export async function POST(request: Request) {
         [attempt.id, JSON.stringify(settledAttempt), mandate.id],
       );
       await client.query(
-        "INSERT INTO earmark_paypal.audit (mandate_id, attempt_id, action, detail) VALUES ($1, $2, 'CONCORDIUM_X402_SETTLED', $3)",
-        [mandate.id, attempt.id, txHash],
+        `INSERT INTO earmark_paypal.audit (mandate_id, attempt_id, action, detail, owner_address)
+         VALUES ($1, $2, 'CONCORDIUM_X402_SETTLED', $3, $4)`,
+        [mandate.id, attempt.id, txHash, ownerAddress],
       );
       await client.query("COMMIT");
     } catch (dbErr) {
@@ -276,8 +334,8 @@ export async function POST(request: Request) {
         mandateId: mandate.id,
         attemptId: attempt.id,
         amount: requirements.amount,
-        consumedMinor: requirements.amount,
-        capMinor: mandate.capMinor,
+        consumedMinor: updatedConsumedMinor,
+        capMinor: updatedCapMinor,
         asset: requirements.asset,
         payTo: requirements.payTo,
       },

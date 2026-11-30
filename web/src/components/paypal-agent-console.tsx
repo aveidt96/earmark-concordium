@@ -11,10 +11,10 @@ import {
   type ConcordiumAuditSnapshot,
 } from "./concordium-settle";
 import {
-  connectConcordiumWallet,
-  detectConnectedConcordiumAccount,
+  authenticateConcordiumWallet,
   fetchConcordiumBalance,
   formatCcdFromMicro,
+  logoutConcordiumSession,
   topUpEarmark,
   type ConcordiumBalanceSnapshot,
 } from "../lib/concordium-wallet";
@@ -91,9 +91,14 @@ function PurchasingConversation({
   const [allotCcd, setAllotCcd] = useState("100");
   const walletMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const refreshBalance = useCallback((address?: string | null) => {
-    void fetchConcordiumBalance(address).then((snap) => {
-      if (snap) setBalance(snap);
+  const refreshBalance = useCallback(() => {
+    void fetchConcordiumBalance().then((snap) => {
+      if (snap) {
+        setBalance(snap);
+        setWalletAddress(
+          snap.authenticated && snap.ownerAddress ? snap.ownerAddress : null,
+        );
+      }
     });
   }, []);
 
@@ -102,18 +107,11 @@ function PurchasingConversation({
     void fetchConcordiumAudit().then((snapshot) => {
       if (snapshot) setAudit(snapshot);
     });
-    refreshBalance(walletAddress);
-  }, [refreshBalance, walletAddress]);
+    refreshBalance();
+  }, [refreshBalance]);
 
   useEffect(() => {
-    void detectConnectedConcordiumAccount().then((acct) => {
-      if (acct) {
-        setWalletAddress(acct);
-        refreshBalance(acct);
-      } else {
-        refreshBalance(null);
-      }
-    });
+    refreshBalance();
   }, [refreshBalance]);
 
   useEffect(() => {
@@ -144,30 +142,36 @@ function PurchasingConversation({
     setWalletBusy(true);
     setWalletNote("");
     try {
-      const res = await connectConcordiumWallet();
+      const res = await authenticateConcordiumWallet();
       if (!res.installed) {
         setWalletExtensionMissing(true);
         setWalletNote("");
         return;
       }
-      if (!res.account) {
+      if (!res.authenticated || !res.account) {
         setWalletExtensionMissing(false);
-        setWalletNote("Wallet connection declined.");
+        setWalletNote(res.error || "Wallet sign-in declined.");
         return;
       }
       setWalletExtensionMissing(false);
       setWalletAddress(res.account);
-      refreshBalance(res.account);
+      refreshAudit();
     } finally {
       setWalletBusy(false);
     }
   }
 
-  function handleDisconnectWallet() {
-    setWalletAddress(null);
-    setWalletNote("");
-    setWalletExtensionMissing(false);
-    refreshBalance(null);
+  async function handleDisconnectWallet() {
+    setWalletBusy(true);
+    try {
+      await logoutConcordiumSession();
+      setWalletAddress(null);
+      setWalletNote("");
+      setWalletExtensionMissing(false);
+      refreshBalance();
+    } finally {
+      setWalletBusy(false);
+    }
   }
 
   async function handleFundEarmark() {
@@ -188,12 +192,14 @@ function PurchasingConversation({
           balance.agentAddress,
           addMicro,
         );
+        setWalletNote(`Waiting for on-chain finalization…`);
       } else {
         setWalletNote(`Allocating ${label} CCD to Earmark Balance…`);
       }
 
       const res = await fetch("/api/concordium/balance", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           addMicroCcd: addMicro.toString(),
@@ -265,11 +271,11 @@ function PurchasingConversation({
     try {
       const res = await fetch("/api/concordium/balance", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "defund",
           amountMicroCcd: amountMicro.toString(),
-          walletAddress,
         }),
       });
       if (!res.ok) {
@@ -732,7 +738,8 @@ function PurchasingConversation({
                     )}
                     <button
                       type="button"
-                      onClick={handleDisconnectWallet}
+                      disabled={walletBusy}
+                      onClick={() => void handleDisconnectWallet()}
                       style={{
                         background: "transparent",
                         border: "1px solid #e4e6e0",
@@ -742,7 +749,7 @@ function PurchasingConversation({
                         color: "#5b6470",
                         marginTop: "8px",
                         width: "100%",
-                        cursor: "pointer",
+                        cursor: walletBusy ? "not-allowed" : "pointer",
                       }}
                     >
                       Disconnect
@@ -757,7 +764,7 @@ function PurchasingConversation({
                         color: "#5b6470",
                       }}
                     >
-                      Wallet not connected.
+                      Connect Concordium Wallet to unlock your vault.
                     </p>
                     <button
                       type="button"
@@ -776,8 +783,54 @@ function PurchasingConversation({
                         opacity: walletBusy ? 0.65 : 1,
                       }}
                     >
-                      {walletBusy ? "Connecting…" : "Connect Wallet"}
+                      {walletBusy ? "Signing in…" : "Connect Wallet"}
                     </button>
+                    <div
+                      className="concordium-wallet-cta-row"
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: "8px",
+                        marginTop: "10px",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        disabled
+                        style={{
+                          background: "#0d131a",
+                          color: "#fff",
+                          border: "1px solid #0d131a",
+                          borderRadius: "12px",
+                          padding: "10px 12px",
+                          fontSize: "13.5px",
+                          fontWeight: 500,
+                          width: "100%",
+                          cursor: "not-allowed",
+                          opacity: 0.45,
+                        }}
+                      >
+                        Fund Earmark
+                      </button>
+                      <button
+                        type="button"
+                        disabled
+                        style={{
+                          background: "#f3f4f1",
+                          color: "#11161c",
+                          border: "1px solid #e4e6e0",
+                          borderRadius: "12px",
+                          padding: "10px 12px",
+                          fontSize: "13.5px",
+                          fontWeight: 500,
+                          width: "100%",
+                          cursor: "not-allowed",
+                          opacity: 0.45,
+                        }}
+                      >
+                        Defund Earmark
+                      </button>
+                    </div>
                     {walletExtensionMissing && (
                       <p
                         style={{
@@ -828,9 +881,15 @@ function PurchasingConversation({
                     ? "LOCAL EVALUATION LIMITS"
                     : "RECORDED SANDBOX MANDATE"}
             </h3>
-            <Badge tone="success">
+            <Badge
+              tone={
+                publicResearch && !walletAddress ? "warning" : "success"
+              }
+            >
               {publicResearch
-                ? "x402 Settlement Ready"
+                ? walletAddress
+                  ? "x402 Settlement Ready"
+                  : "Wallet Locked"
                 : chatMode
                   ? "Evaluation only"
                   : "Completed"}
@@ -839,15 +898,21 @@ function PurchasingConversation({
           {publicResearch ? (
             <div className="norway-budget-main">
               <strong>
-                {availableAllowanceMicroCcd !== null
-                  ? formatCcdFromMicro(availableAllowanceMicroCcd)
-                  : "Loading…"}
-                {availableAllowanceMicroCcd !== null ? (
+                {!walletAddress
+                  ? "0.0000 CCD"
+                  : availableAllowanceMicroCcd !== null
+                    ? formatCcdFromMicro(availableAllowanceMicroCcd)
+                    : "Loading…"}
+                {!walletAddress ? (
+                  <span> 0 microCCD</span>
+                ) : availableAllowanceMicroCcd !== null ? (
                   <span> {availableAllowanceMicroCcd} microCCD</span>
                 ) : null}
               </strong>
               <p>
-                Balance authorized for autonomous Concordium x402 settlements.
+                {walletAddress
+                  ? "Balance authorized for autonomous Concordium x402 settlements."
+                  : "Connect Concordium Wallet to unlock your vault."}
               </p>
             </div>
           ) : chatMode && !judgeSandbox ? (
@@ -942,6 +1007,8 @@ function PurchasingConversation({
           <PurchasingChat
             judgeSandbox={judgeSandbox}
             publicResearch={publicResearch}
+            walletLocked={!walletAddress}
+            onRequestConnect={() => setWalletOpen(true)}
             onEvaluation={setChatResult}
             onSettled={refreshAudit}
             onBlocked={(code, amountMinor) =>

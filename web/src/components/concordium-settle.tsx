@@ -95,6 +95,7 @@ export function ConcordiumSettleControl({
     try {
       const res = await fetch("/api/concordium/settle", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ amountMinor, capMinor }),
       });

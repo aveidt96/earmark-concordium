@@ -1,12 +1,28 @@
 # Earmark PayPal — active handoff and change log
 
-Last updated: **2026-11-25**
+Last updated: **2026-11-30**
 
 This is the active handoff for Earmark PayPal. The inherited root `HANDOFF` file
 contains original Monad project history. All future changes must be recorded
 here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
+
+- **2026-11-30: Per-user Concordium wallet isolation (`owner_address`) and
+  wallet-connection gating implemented.** Added idempotent
+  `database/paypal/002_owner_address.sql` and runtime `ensureOwnerAddressColumns`
+  guard adding nullable, indexed `owner_address TEXT` to
+  `earmark_paypal.{mandates,attempts,audit}` (preserving all legacy
+  `owner_address IS NULL` rows and existing triggers). Added stateless
+  HMAC-signed `earmark_session` `HttpOnly` cookie auth (`web/src/lib/concordium-session.ts`
+  and `/api/auth/{challenge,verify,logout}` verifying Concordium wallet
+  `signMessage` signatures via `@concordium/web-sdk`). Scoped
+  `/api/concordium/balance`, `/api/concordium/settle`, `/mandates`, and personal
+  `/activity` rows strictly to the authenticated `owner_address` (defaulting new
+  wallets to `0.0000 CCD`, verifying finalized on-chain CCD funding transfers,
+  returning `401` on unauthenticated `POST`s, and keeping public `x402`
+  settlements/blocks visible on `/activity`). Gated `/`, `/mandates`, and
+  `/activity` UI controls until wallet sign-in.
 
 - **2026-11-27: Dual Concordium balance readout & optional Browser Wallet top-up
   added.** Added `GET /api/concordium/balance` (fetching live Testnet microCCD
@@ -9860,3 +9876,26 @@ Changes:
 Checks:
 - `git diff` verified only the explorer URL string changed in code/docs/templates.
 - `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly).
+
+### 2026-11-30 — Per-user Concordium wallet isolation (`owner_address`) & wallet-connection gating
+
+Request: Implement per-user wallet isolation and wallet-connection gating across Earmark so each connected Concordium Wallet address (`owner_address`) has its own isolated Earmark balance, spending mandate, and x402 checkout session, with zero new npm dependencies, stateless HMAC `HttpOnly` cookie auth, intact PostgreSQL triggers, and preserved legacy `owner_address IS NULL` public `/activity` rows.
+
+Changes:
+- `database/paypal/002_owner_address.sql` (new): idempotent migration adding nullable `owner_address TEXT` and partial indexes (`WHERE owner_address IS NOT NULL`) to `earmark_paypal.mandates`, `earmark_paypal.attempts`, and `earmark_paypal.audit` without altering existing rows or triggers (`protect_mandate`, `protect_attempt`, `audit_append_only`, `check_ledger`).
+- `web/src/lib/concordium.ts`: added cached idempotent `ensureOwnerAddressColumns(pool)`, `verifyWalletMessageSignature` (`ConcordiumGRPCNodeClient.getAccountInfo` + `verifyMessageSignature` / `verifyAccountSignature`), and `verifyFinalizedCcdTransfer` (`waitForTransactionFinalization` checking sender, recipient, and exact `microCcdAmount`).
+- `web/src/lib/concordium-session.ts` (new): stateless HMAC-SHA256 challenge & `earmark_session` `HttpOnly` (`SameSite=Lax`) cookie helpers using Node `node:crypto` and Next.js `cookies()`.
+- `web/src/app/api/auth/challenge/route.ts` (new), `web/src/app/api/auth/verify/route.ts` (new), `web/src/app/api/auth/logout/route.ts` (new): wallet `signMessage` challenge, `@concordium/web-sdk` signature verification + cookie issuance, and cookie clear on disconnect.
+- `web/src/app/api/concordium/balance/route.ts`: scoped `GET`/`POST` strictly to authenticated `owner_address` (`401 UNAUTHORIZED` on unauthenticated `POST`), defaulted new/disconnected wallets to `0.0000 CCD`, verified finalized on-chain CCD transfers + replay guard on `fund`, swept strictly to `owner_address` on `defund`, seeded `approved_merchants` for new mandates, and recorded `owner_address` on `mandates` and `audit`.
+- `web/src/app/api/concordium/settle/route.ts`: required authenticated `owner_address` (`401 UNAUTHORIZED`), enforced `authorize(...)` strictly against `owner_address`'s active mandate (returning `403 BUDGET_EXHAUSTED` when unfunded), deducted spend via `reserved_minor` / `consumed_minor` within a `FOR UPDATE` transaction, and recorded `owner_address` on `attempts` and `audit`.
+- `web/src/app/mandates/page.tsx`, `web/src/app/activity/page.tsx`: scoped `/mandates` and personal `Funded Earmark` / `Defunded Earmark` `/activity` queries to authenticated `owner_address` while preserving public `x402 Settlement` and `Blocked` receipts (including legacy `owner_address IS NULL` rows).
+- `web/src/lib/concordium-wallet.ts`: added `authenticateConcordiumWallet` (`connect` -> `/api/auth/challenge` -> `signMessage` -> `/api/auth/verify`) and `logoutConcordiumSession`.
+- `web/src/components/paypal-agent-console.tsx`, `web/src/components/purchasing-chat.tsx`, `web/src/components/public-paypal-pages.tsx`, `web/src/components/concordium-settle.tsx`: gated `/`, `/mandates`, and `/activity` controls behind verified wallet session (`EARMARK BALANCE: 0.0000 CCD` / `Wallet Locked`, disabled prompt input / `Fund Earmark` / `Defund Earmark`, `"Connect Concordium Wallet to unlock your vault"` prompt, and locked `/mandates` view when disconnected).
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax check passed on all 8 modified/added `.ts` files.
+- Verified `@concordium/web-sdk` root exports and `AccountInfo` / `TransferSummary` / `verifyMessageSignature` signatures against `Concordium/concordium-node-sdk-js` via `gh api`.
+- Local `npm ci` / `npm run build --workspace @flint/web` could not run inside this VM because `registry.npmjs.org` is unreachable (`EAI_AGAIN`) and `node_modules` is not pre-installed in the VM; build verification relies on GitHub Actions CI / Vercel after push.
+- Neon `DATABASE_URL` is not present in this VM, so `002_owner_address.sql` was not executed directly from the VM; `ensureOwnerAddressColumns(pool)` executes the identical idempotent `ADD COLUMN IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statements automatically on first DB request, and `database/paypal/002_owner_address.sql` can also be applied manually against Neon.
+

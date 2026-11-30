@@ -5,9 +5,11 @@ import {
   type ConcordiumMandateRow,
 } from "../../components/public-paypal-pages";
 import {
+  ensureOwnerAddressColumns,
   getDatabaseUrl,
   getPublicConcordiumAgentInfo,
 } from "../../lib/concordium";
+import { getAuthenticatedOwnerAddress } from "../../lib/concordium-session";
 
 export const metadata: Metadata = {
   title: { absolute: "Mandates | Earmark" },
@@ -18,17 +20,25 @@ export const dynamic = "force-dynamic";
 async function loadConcordiumMandates(): Promise<{
   concordiumAgentId: string;
   agentAddress: string;
+  authenticatedOwnerAddress: string | null;
   mandates: ConcordiumMandateRow[];
 }> {
   const { concordiumAgentId, agentAddress } = getPublicConcordiumAgentInfo();
+  const authenticatedOwnerAddress = await getAuthenticatedOwnerAddress();
   const mandates: ConcordiumMandateRow[] = [];
-  if (!agentAddress) {
-    return { concordiumAgentId, agentAddress, mandates };
+  if (!authenticatedOwnerAddress) {
+    return {
+      concordiumAgentId,
+      agentAddress,
+      authenticatedOwnerAddress: null,
+      mandates,
+    };
   }
 
   let pool: pg.Pool | undefined;
   try {
     pool = new pg.Pool({ connectionString: getDatabaseUrl() });
+    await ensureOwnerAddressColumns(pool);
     const res = await pool.query<{
       id: string;
       cap_minor: string;
@@ -38,10 +48,10 @@ async function loadConcordiumMandates(): Promise<{
     }>(
       `SELECT id::text, cap_minor::text, consumed_minor::text, status, created_at
        FROM earmark_paypal.mandates
-       WHERE agent_id = $1
+       WHERE owner_address = $1
        ORDER BY created_at DESC
        LIMIT 25`,
-      [agentAddress],
+      [authenticatedOwnerAddress],
     );
     for (const row of res.rows) {
       mandates.push({
@@ -58,16 +68,26 @@ async function loadConcordiumMandates(): Promise<{
     await pool?.end().catch(() => {});
   }
 
-  return { concordiumAgentId, agentAddress, mandates };
+  return {
+    concordiumAgentId,
+    agentAddress,
+    authenticatedOwnerAddress,
+    mandates,
+  };
 }
 
 export default async function Page() {
-  const { concordiumAgentId, agentAddress, mandates } =
-    await loadConcordiumMandates();
+  const {
+    concordiumAgentId,
+    agentAddress,
+    authenticatedOwnerAddress,
+    mandates,
+  } = await loadConcordiumMandates();
   return (
     <ConcordiumMandatesView
       concordiumAgentId={concordiumAgentId}
       agentAddress={agentAddress}
+      authenticatedOwnerAddress={authenticatedOwnerAddress}
       mandates={mandates}
     />
   );

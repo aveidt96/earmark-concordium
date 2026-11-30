@@ -2,11 +2,14 @@
 
 export interface ConcordiumBalanceSnapshot {
   ok: boolean;
+  authenticated?: boolean;
+  ownerAddress?: string | null;
   concordiumAgentId: string;
   agentAddress: string;
   agentBalanceMicroCcd: string | null;
   userAddress: string | null;
   userBalanceMicroCcd: string | null;
+  availableAllowanceMicroCcd?: string;
   mandate: {
     consumedMinor: string;
     capMinor: string;
@@ -21,15 +24,11 @@ export function formatCcdFromMicro(microCcd: string | null | undefined): string 
   return `${whole.toString()}.${frac} CCD`;
 }
 
-export async function fetchConcordiumBalance(
-  userAddress?: string | null,
-): Promise<ConcordiumBalanceSnapshot | null> {
+export async function fetchConcordiumBalance(): Promise<ConcordiumBalanceSnapshot | null> {
   try {
-    const query = userAddress
-      ? `?address=${encodeURIComponent(userAddress)}`
-      : "";
-    const res = await fetch(`/api/concordium/balance${query}`, {
+    const res = await fetch("/api/concordium/balance", {
       cache: "no-store",
+      credentials: "same-origin",
     });
     if (!res.ok) return null;
     return (await res.json()) as ConcordiumBalanceSnapshot;
@@ -71,6 +70,128 @@ export async function connectConcordiumWallet(): Promise<{
   }
 }
 
+export async function authenticateConcordiumWallet(): Promise<{
+  installed: boolean;
+  account: string | null;
+  authenticated: boolean;
+  error?: string;
+}> {
+  if (typeof window === "undefined") {
+    return { installed: false, account: null, authenticated: false };
+  }
+  let provider: Awaited<
+    ReturnType<
+      typeof import("@concordium/browser-wallet-api-helpers").detectConcordiumProvider
+    >
+  >;
+  try {
+    const { detectConcordiumProvider } = await import(
+      "@concordium/browser-wallet-api-helpers"
+    );
+    provider = await detectConcordiumProvider(2000);
+  } catch {
+    return { installed: false, account: null, authenticated: false };
+  }
+
+  let account: string | undefined;
+  try {
+    account = await provider.connect();
+  } catch {
+    return {
+      installed: true,
+      account: null,
+      authenticated: false,
+      error: "Wallet connection declined.",
+    };
+  }
+  if (!account) {
+    return {
+      installed: true,
+      account: null,
+      authenticated: false,
+      error: "Wallet connection declined.",
+    };
+  }
+
+  const challengeRes = await fetch("/api/auth/challenge", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address: account }),
+  });
+  const challengeBody = (await challengeRes.json().catch(() => ({}))) as {
+    ok?: boolean;
+    challengeToken?: string;
+    message?: string;
+    error?: string;
+  };
+  if (
+    !challengeRes.ok ||
+    !challengeBody.challengeToken ||
+    !challengeBody.message
+  ) {
+    return {
+      installed: true,
+      account,
+      authenticated: false,
+      error: challengeBody.error || "Failed to create sign-in challenge.",
+    };
+  }
+
+  let signature: unknown;
+  try {
+    signature = await provider.signMessage(account, challengeBody.message);
+  } catch {
+    return {
+      installed: true,
+      account,
+      authenticated: false,
+      error: "Message signature declined.",
+    };
+  }
+
+  const verifyRes = await fetch("/api/auth/verify", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      address: account,
+      challengeToken: challengeBody.challengeToken,
+      signature,
+    }),
+  });
+  const verifyBody = (await verifyRes.json().catch(() => ({}))) as {
+    ok?: boolean;
+    ownerAddress?: string;
+    error?: string;
+  };
+  if (!verifyRes.ok || !verifyBody.ok || !verifyBody.ownerAddress) {
+    return {
+      installed: true,
+      account,
+      authenticated: false,
+      error: verifyBody.error || "Wallet signature verification failed.",
+    };
+  }
+
+  return {
+    installed: true,
+    account: verifyBody.ownerAddress,
+    authenticated: true,
+  };
+}
+
+export async function logoutConcordiumSession(): Promise<void> {
+  try {
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+    });
+  } catch {
+    // Ignore network errors during logout.
+  }
+}
+
 export async function topUpEarmark(
   fromAccount: string,
   agentAddress: string,
@@ -79,11 +200,13 @@ export async function topUpEarmark(
   if (typeof window === "undefined") {
     throw new Error("BROWSER_WALLET_CLIENT_ONLY");
   }
-  const [{ detectConcordiumProvider }, { AccountAddress, AccountTransactionType, CcdAmount }] =
-    await Promise.all([
-      import("@concordium/browser-wallet-api-helpers"),
-      import("@concordium/web-sdk"),
-    ]);
+  const [
+    { detectConcordiumProvider },
+    { AccountAddress, AccountTransactionType, CcdAmount },
+  ] = await Promise.all([
+    import("@concordium/browser-wallet-api-helpers"),
+    import("@concordium/web-sdk"),
+  ]);
   const provider = await detectConcordiumProvider(2000);
   return provider.sendTransaction(fromAccount, AccountTransactionType.Transfer, {
     amount: CcdAmount.fromMicroCcd(microCcdAmount),

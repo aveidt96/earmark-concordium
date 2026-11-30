@@ -117,6 +117,8 @@ export function PurchasingChat({
   onDiscovery,
   judgeSandbox = false,
   publicResearch = false,
+  walletLocked = false,
+  onRequestConnect,
 }: {
   onEvaluation?: (result: PurchasingChatResult | null) => void;
   onSettled?: () => void;
@@ -124,6 +126,8 @@ export function PurchasingChat({
   onDiscovery?: (result: OfferDiscoveryResult | null) => void;
   judgeSandbox?: boolean;
   publicResearch?: boolean;
+  walletLocked?: boolean;
+  onRequestConnect?: () => void;
 }) {
   const id = useId();
   const [instruction, setInstruction] = useState("");
@@ -181,8 +185,11 @@ export function PurchasingChat({
     return () => controller.abort();
   }, [judgeSandbox, publicResearch]);
 
+  const inputLocked = publicResearch && walletLocked;
+
   async function submit(login: boolean) {
-    if (pending.current || (publicResearch && !validBudget)) return;
+    if (pending.current || inputLocked || (publicResearch && !validBudget))
+      return;
     pending.current = true;
     setBusy(true);
     setAuthenticating(login);
@@ -662,6 +669,45 @@ export function PurchasingChat({
           </>
         )}
       </div>
+      {inputLocked && (
+        <div
+          role="status"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "10px 14px",
+            background: "#f3f4f1",
+            border: "1px solid #e4e6e0",
+            borderRadius: "14px",
+            padding: "12px 14px",
+            marginBottom: "12px",
+          }}
+        >
+          <span style={{ fontSize: "13.5px", color: "#11161c", fontWeight: 500 }}>
+            Connect Concordium Wallet to unlock your vault
+          </span>
+          {onRequestConnect && (
+            <button
+              type="button"
+              onClick={onRequestConnect}
+              style={{
+                background: "#0d131a",
+                color: "#fff",
+                border: "1px solid #0d131a",
+                borderRadius: "10px",
+                padding: "7px 14px",
+                fontSize: "13px",
+                fontWeight: 500,
+                cursor: "pointer",
+              }}
+            >
+              Connect Wallet
+            </button>
+          )}
+        </div>
+      )}
       <form
         className="chat-composer"
         onSubmit={(event) => {
@@ -674,14 +720,16 @@ export function PurchasingChat({
           id={id}
           maxLength={1000}
           value={instruction}
-          disabled={busy}
+          disabled={busy || inputLocked}
           onChange={(event) => setInstruction(event.target.value)}
           placeholder={
-            publicResearch
-              ? "Compare weather API plans within your budget…"
-              : researching
-                ? "Find weather API plans under $10 per month…"
-                : "Compare approved synthetic weather-data offers within my budget…"
+            inputLocked
+              ? "Connect Concordium Wallet to unlock your vault…"
+              : publicResearch
+                ? "Compare weather API plans within your budget…"
+                : researching
+                  ? "Find weather API plans under $10 per month…"
+                  : "Compare approved synthetic weather-data offers within my budget…"
           }
         />
         {publicResearch && (
@@ -696,7 +744,7 @@ export function PurchasingChat({
               aria-describedby={`${id}-budget-help`}
               aria-invalid={budget.trim().length > 0 && !validBudget}
               required
-              disabled={busy}
+              disabled={busy || inputLocked}
               value={budget}
               onChange={(event) => setBudget(event.target.value)}
             />
@@ -716,7 +764,7 @@ export function PurchasingChat({
           <Button
             type="button"
             variant="soft"
-            disabled={busy}
+            disabled={busy || inputLocked}
             onClick={() =>
               setInstruction(
                 publicResearch
@@ -733,6 +781,7 @@ export function PurchasingChat({
             type="submit"
             disabled={
               busy ||
+              inputLocked ||
               (publicResearch
                 ? !validBudget
                 : !csrf && !(judgeSandbox && judgeMode === "policy")) ||
