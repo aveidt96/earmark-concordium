@@ -38,7 +38,7 @@ Users keep their personal Concordium Wallet isolated, pre-fund a dedicated **Ear
   2. `Earmark cap check` (`CAP_OK` / `OVER_CAP`)
   3. `Merchant allowlist` (`MERCHANT_OK` / `DENIED`)
   4. `Gas fee sponsored` (`GAS_FREE`)
-- Valid challenges settle on Concordium Testnet via `@x402/concordium` with facilitator-sponsored gas (`0 CCD` user gas) and direct `testnet.ccdexplorer.io` transaction receipts. Prompt injections or over-allowance requests are blocked prior to signing with zero microCCD moved.
+- Valid challenges settle on Concordium Testnet via `@x402/concordium` with facilitator-sponsored gas (`0 CCD` user gas) and direct `ccdexplorer.io/testnet` transaction receipts. Prompt injections or over-allowance requests are blocked prior to signing with zero microCCD moved.
 
 ### 5. Unified `/activity` Ledger with Hybrid Privacy Gate
 - `/activity` unifies `x402 Settlement` receipts, `Funded Earmark` deposits, `Defunded Earmark` withdrawals, and `Blocked` policy attempts in reverse chronological order.
