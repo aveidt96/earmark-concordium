@@ -1,12 +1,23 @@
 # Earmark PayPal — active handoff and change log
 
-Last updated: **2026-11-30**
+Last updated: **2026-12-02**
 
 This is the active handoff for Earmark PayPal. The inherited root `HANDOFF` file
 contains original Monad project history. All future changes must be recorded
 here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
+
+- **2026-12-02: Interactive CIS-8004 badge popover and 3-check policy receipt
+  strip added.** Added [`ConcordiumAgentBadge`](web/src/components/concordium-settle.tsx)
+  (clickable CIS-8004 top-bar badge across `/`, `/mandates`, and `/activity`
+  opening a popover with `Verified by Concordium` / CIS-8004 Registry status,
+  full identifier with one-click Copy, `Concordium Testnet` network, and
+  canonical `https://ccdexplorer.io/testnet/account/<address>` explorer link)
+  and [`ConcordiumPolicyReceiptStrip`](web/src/components/concordium-settle.tsx)
+  (compact 3-pill `Cap`, `Merchant`, and `Gas` pre-sign policy breakdown on `/`
+  checkout receipts/blocks and `/activity` `x402 Settlement`/`Blocked` rows),
+  with zero new dependencies and zero DB or auth changes.
 
 - **2026-11-30: Per-user Concordium wallet isolation (`owner_address`) and
   wallet-connection gating implemented.** Added idempotent
@@ -9898,4 +9909,20 @@ Checks and limitations:
 - Verified `@concordium/web-sdk` root exports and `AccountInfo` / `TransferSummary` / `verifyMessageSignature` signatures against `Concordium/concordium-node-sdk-js` via `gh api`.
 - Local `npm ci` / `npm run build --workspace @flint/web` could not run inside this VM because `registry.npmjs.org` is unreachable (`EAI_AGAIN`) and `node_modules` is not pre-installed in the VM; build verification relies on GitHub Actions CI / Vercel after push.
 - Neon `DATABASE_URL` is not present in this VM, so `002_owner_address.sql` was not executed directly from the VM; `ensureOwnerAddressColumns(pool)` executes the identical idempotent `ADD COLUMN IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statements automatically on first DB request, and `database/paypal/002_owner_address.sql` can also be applied manually against Neon.
+
+### 2026-12-02 — Interactive CIS-8004 badge popover & 3-check policy receipt strip
+
+Request: Add an interactive CIS-8004 verification popover on the top-bar badge across `/`, `/mandates`, and `/activity`, and a compact 3-check pre-sign policy receipt strip (`Cap`, `Merchant`, `Gas`) on `/` checkout settlement/block cards and `/activity` `x402 Settlement` and `Blocked` rows, with zero new dependencies, zero DB/auth changes, and canonical `https://ccdexplorer.io/testnet/...` links.
+
+Changes:
+- `web/src/components/concordium-settle.tsx`: added `ConcordiumAgentBadge` (clickable CIS-8004 badge pill with outside-click/Escape-dismissible popover showing `Verified by Concordium` / `CIS-8004 Agent Registry`, full identifier with one-click Copy, `Concordium Testnet`, and `View Agent on CCDExplorer ↗` link using `https://ccdexplorer.io/testnet/account/<rawAddress>`) and `ConcordiumPolicyReceiptStrip` (3-pill `Cap`, `Merchant`, `Gas` strip); wired `ConcordiumPolicyReceiptStrip` into `ConcordiumReceiptSummary` and `ConcordiumSettleControl` (capturing existing `payTo` from `POST /api/concordium/settle`).
+- `web/src/components/paypal-agent-console.tsx`: replaced the static top-bar CIS-8004 badge on `/` with `ConcordiumAgentBadge`.
+- `web/src/components/public-paypal-pages.tsx`: replaced the static CIS-8004 badges on `/activity` and `/mandates` with `ConcordiumAgentBadge` and rendered `ConcordiumPolicyReceiptStrip` on `x402 Settlement` and `Blocked` rows in `ConcordiumActivityFeed`.
+- `web/src/app/activity/page.tsx`: passed `agentAddress` and attempt `merchantId` / `errorCode` from existing query rows to `ConcordiumActivityFeed`.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Verified zero `testnet.ccdexplorer.io` URLs in modified files and verified `exactOptionalPropertyTypes` / `noUncheckedIndexedAccess` prop compatibility.
+- `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the production build after push.
+
 

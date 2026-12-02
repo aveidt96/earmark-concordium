@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { PurchasingChat } from "./purchasing-chat";
 import { Badge, Button, Icon } from "./glass";
 import {
+  ConcordiumAgentBadge,
   ConcordiumReceiptSummary,
   ConcordiumSettleControl,
   fetchConcordiumAudit,
@@ -377,26 +378,11 @@ function PurchasingConversation({
               position: "relative",
             }}
           >
-            <span
-              className="badge success concordium-cis-badge"
-              style={{
-                flex: "none",
-                background: "#fff",
-                border: "1px solid #e4e6e0",
-                padding: "8px 14px",
-                fontSize: "13.5px",
-                whiteSpace: "nowrap",
-              }}
-            >
-              <span
-                className="status-dot"
-                style={{ background: "#0e8f6a" }}
-                aria-hidden="true"
-              />
-              {agentIdDisplay
-                ? `Verified by Concordium (CIS-8004) · ${shortConcordium(agentIdDisplay, 10, 6)}`
-                : "Verified by Concordium (CIS-8004)"}
-            </span>
+            <ConcordiumAgentBadge
+              concordiumAgentId={agentIdDisplay}
+              agentAddress={balance?.agentAddress}
+              className="concordium-cis-badge"
+            />
             <button
               type="button"
               className="concordium-wallet-trigger"

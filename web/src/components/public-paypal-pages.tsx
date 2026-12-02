@@ -9,7 +9,11 @@ import {
   formatCcdFromMicro,
   logoutConcordiumSession,
 } from "../lib/concordium-wallet";
-import { shortConcordium } from "./concordium-settle";
+import {
+  ConcordiumAgentBadge,
+  ConcordiumPolicyReceiptStrip,
+  shortConcordium,
+} from "./concordium-settle";
 import { Brand, Icon, Panel } from "./glass";
 import { PayPalResearchConsole } from "./paypal-agent-console";
 import { ThemeSelector, useTheme } from "./theme-provider";
@@ -148,6 +152,8 @@ export interface ConcordiumActivityEvent {
   tone: "success" | "info" | "warning" | "danger";
   amountMinor: string;
   concordiumAgentId: string;
+  merchantId?: string;
+  errorCode?: string;
   txHash?: string;
   explorerUrl?: string;
   createdAt: string;
@@ -163,10 +169,12 @@ function formatActivityTimestamp(iso: string): string {
 
 export function ConcordiumActivityFeed({
   concordiumAgentId,
+  agentAddress,
   authenticatedOwnerAddress,
   events,
 }: {
   concordiumAgentId: string;
+  agentAddress?: string | undefined;
   authenticatedOwnerAddress: string | null;
   events: ConcordiumActivityEvent[];
 }) {
@@ -229,22 +237,11 @@ export function ConcordiumActivityFeed({
           }}
         >
           {concordiumAgentId ? (
-            <span
-              className="badge success"
-              style={{
-                background: "#fff",
-                border: "1px solid #e4e6e0",
-                padding: "8px 14px",
-                fontSize: "13px",
-              }}
-            >
-              <span
-                className="status-dot"
-                style={{ background: "#0e8f6a" }}
-                aria-hidden="true"
-              />
-              CIS-8004 · {shortConcordium(concordiumAgentId, 10, 6)}
-            </span>
+            <ConcordiumAgentBadge
+              concordiumAgentId={concordiumAgentId}
+              agentAddress={agentAddress}
+              compactLabel
+            />
           ) : null}
           {walletAddress ? (
             <span
@@ -429,6 +426,14 @@ export function ConcordiumActivityFeed({
                     ) : null}
                     {event.detail ? <span>{event.detail}</span> : null}
                   </div>
+                  {(event.type === "x402 Settlement" ||
+                    event.type === "Blocked") && (
+                    <ConcordiumPolicyReceiptStrip
+                      settled={event.type === "x402 Settlement"}
+                      merchantId={event.merchantId}
+                      errorCode={event.errorCode}
+                    />
+                  )}
                 </div>
                 <div className="concordium-activity-proof">
                   {event.explorerUrl && event.txHash ? (
@@ -582,25 +587,10 @@ export function ConcordiumMandatesView({
             gap: "8px",
           }}
         >
-          <span
-            className="badge success"
-            style={{
-              background: "#fff",
-              border: "1px solid #e4e6e0",
-              padding: "8px 14px",
-              fontSize: "13px",
-              whiteSpace: "nowrap",
-            }}
-          >
-            <span
-              className="status-dot"
-              style={{ background: "#0e8f6a" }}
-              aria-hidden="true"
-            />
-            {concordiumAgentId
-              ? `Verified by Concordium (CIS-8004) · ${shortConcordium(concordiumAgentId, 10, 6)}`
-              : "Verified by Concordium (CIS-8004)"}
-          </span>
+          <ConcordiumAgentBadge
+            concordiumAgentId={concordiumAgentId}
+            agentAddress={agentAddress}
+          />
           <button
             type="button"
             disabled={walletBusy}

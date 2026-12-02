@@ -25,6 +25,7 @@ function shortId(value: string, head = 10, tail = 6): string {
 
 async function loadConcordiumActivity(): Promise<{
   concordiumAgentId: string;
+  agentAddress: string;
   authenticatedOwnerAddress: string | null;
   events: ConcordiumActivityEvent[];
 }> {
@@ -101,6 +102,8 @@ async function loadConcordiumActivity(): Promise<{
         tone: isSucceeded ? "success" : "danger",
         amountMinor: row.amount_minor,
         concordiumAgentId: row.concordium_agent_id || concordiumAgentId,
+        merchantId: row.merchant_id,
+        ...(!isSucceeded ? { errorCode: row.state } : {}),
         ...(row.concordium_tx_hash
           ? {
               txHash: row.concordium_tx_hash,
@@ -175,15 +178,16 @@ async function loadConcordiumActivity(): Promise<{
     await pool?.end().catch(() => {});
   }
 
-  return { concordiumAgentId, authenticatedOwnerAddress, events };
+  return { concordiumAgentId, agentAddress, authenticatedOwnerAddress, events };
 }
 
 export default async function Page() {
-  const { concordiumAgentId, authenticatedOwnerAddress, events } =
+  const { concordiumAgentId, agentAddress, authenticatedOwnerAddress, events } =
     await loadConcordiumActivity();
   return (
     <ConcordiumActivityFeed
       concordiumAgentId={concordiumAgentId}
+      agentAddress={agentAddress}
       authenticatedOwnerAddress={authenticatedOwnerAddress}
       events={events}
     />
