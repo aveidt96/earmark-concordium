@@ -711,6 +711,30 @@ function PurchasingConversation({
                         Defund Earmark
                       </button>
                     </div>
+                    <p
+                      style={{
+                        fontSize: "11.5px",
+                        lineHeight: 1.45,
+                        color: "#5b6470",
+                        margin: "8px 0 0",
+                      }}
+                    >
+                      Need Testnet CCD? Open Concordium Wallet → Activity →
+                      Request CCD ·{" "}
+                      <a
+                        href="https://docs.concordium.com/en/mainnet/tutorials/plt/request-ccd.html"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          color: "#11161c",
+                          fontWeight: 500,
+                          textDecoration: "underline",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        Guide ↗
+                      </a>
+                    </p>
                     {walletNote && (
                       <p
                         style={{

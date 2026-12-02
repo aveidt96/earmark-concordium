@@ -9925,4 +9925,17 @@ Checks and limitations:
 - Verified zero `testnet.ccdexplorer.io` URLs in modified files and verified `exactOptionalPropertyTypes` / `noUncheckedIndexedAccess` prop compatibility.
 - `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the production build after push.
 
+### 2026-12-02 — Concordium Testnet CCD faucet helper in Fund Earmark popover
+
+Request: Add a subtle one-line Testnet CCD faucet helper (`Need Testnet CCD? Open Concordium Wallet → Activity → Request CCD` + `Guide ↗` link to `https://docs.concordium.com/en/mainnet/tutorials/plt/request-ccd.html`) inside the `Fund Earmark` wallet popover in `web/src/components/paypal-agent-console.tsx`, with zero new dependencies and zero backend/schema/auth changes.
+
+Changes:
+- `web/src/components/paypal-agent-console.tsx`: added the muted helper line and external `Guide ↗` link right below the `Fund Earmark` / `Defund Earmark` button row in the Concordium Wallet popover.
+- `HANDOFF-PAYPAL.md`: recorded this change.
+
+Checks:
+- Verified previous commit `d144b72` Vercel deployment succeeded (`state: "success"`).
+- `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
+
+
 
