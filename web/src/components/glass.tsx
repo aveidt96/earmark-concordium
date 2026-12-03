@@ -71,14 +71,14 @@ export function Brand({
       <span className="brand-mark">
         <Image
           src="/brand/earmark-crystal.png"
-          alt={compact ? "Earmark PayPal" : ""}
+          alt={compact ? "Earmark" : ""}
           width={intrinsicSize}
           height={intrinsicSize}
           preload={priority}
           className="brand-crystal"
         />
       </span>
-      {!compact && "Earmark PayPal"}
+      {!compact && "Earmark"}
     </span>
   );
 }

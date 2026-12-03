@@ -6,9 +6,11 @@ import {
 } from "../../components/public-paypal-pages";
 import {
   buildConcordiumTxUrl,
+  ensureOwnerAddressColumns,
   getDatabaseUrl,
   getPublicConcordiumAgentInfo,
 } from "../../lib/concordium";
+import { getAuthenticatedOwnerAddress } from "../../lib/concordium-session";
 
 export const metadata: Metadata = {
   title: { absolute: "Live Activity | Earmark" },
@@ -23,15 +25,20 @@ function shortId(value: string, head = 10, tail = 6): string {
 
 async function loadConcordiumActivity(): Promise<{
   concordiumAgentId: string;
+  agentAddress: string;
+  authenticatedOwnerAddress: string | null;
   events: ConcordiumActivityEvent[];
 }> {
   const { concordiumAgentId, agentAddress } = getPublicConcordiumAgentInfo();
+  const authenticatedOwnerAddress = await getAuthenticatedOwnerAddress();
   const events: ConcordiumActivityEvent[] = [];
   let pool: pg.Pool | undefined;
 
   try {
     pool = new pg.Pool({ connectionString: getDatabaseUrl() });
-    const [attemptsRes, auditRes, mandatesRes] = await Promise.all([
+    await ensureOwnerAddressColumns(pool);
+
+    const [attemptsRes, auditRes] = await Promise.all([
       pool.query<{
         id: string;
         mandate_id: string;
@@ -53,49 +60,38 @@ async function loadConcordiumActivity(): Promise<{
          LIMIT 50`,
         [agentAddress],
       ),
-      pool.query<{
-        id: string;
-        mandate_id: string | null;
-        action: string;
-        detail: string | null;
-        created_at: Date;
-      }>(
-        `SELECT id::text, mandate_id::text, action, detail, created_at
-         FROM earmark_paypal.audit
-         WHERE action IN ('EARMARK_FUNDED', 'EARMARK_DEFUNDED')
-         ORDER BY created_at DESC
-         LIMIT 50`,
-      ),
-      agentAddress
+      authenticatedOwnerAddress
         ? pool.query<{
             id: string;
-            cap_minor: string;
-            consumed_minor: string;
-            status: string;
+            mandate_id: string | null;
+            action: string;
+            detail: string | null;
+            owner_address: string | null;
             created_at: Date;
           }>(
-            `SELECT id::text, cap_minor::text, consumed_minor::text, status, created_at
-             FROM earmark_paypal.mandates
-             WHERE agent_id = $1
-             ORDER BY created_at ASC`,
-            [agentAddress],
+            `SELECT id::text, mandate_id::text, action, detail, owner_address, created_at
+             FROM earmark_paypal.audit
+             WHERE action IN ('EARMARK_FUNDED', 'EARMARK_DEFUNDED')
+               AND owner_address = $1
+             ORDER BY created_at DESC
+             LIMIT 50`,
+            [authenticatedOwnerAddress],
           )
         : Promise.resolve({
             rows: [] as Array<{
               id: string;
-              cap_minor: string;
-              consumed_minor: string;
-              status: string;
+              mandate_id: string | null;
+              action: string;
+              detail: string | null;
+              owner_address: string | null;
               created_at: Date;
             }>,
           }),
     ]);
 
-    const attemptMandateIds = new Set<string>();
     const seenTxHashes = new Set<string>();
 
     for (const row of attemptsRes.rows) {
-      attemptMandateIds.add(row.mandate_id);
       if (row.concordium_tx_hash) {
         seenTxHashes.add(row.concordium_tx_hash);
       }
@@ -106,6 +102,8 @@ async function loadConcordiumActivity(): Promise<{
         tone: isSucceeded ? "success" : "danger",
         amountMinor: row.amount_minor,
         concordiumAgentId: row.concordium_agent_id || concordiumAgentId,
+        merchantId: row.merchant_id,
+        ...(!isSucceeded ? { errorCode: row.state } : {}),
         ...(row.concordium_tx_hash
           ? {
               txHash: row.concordium_tx_hash,
@@ -116,29 +114,6 @@ async function loadConcordiumActivity(): Promise<{
         detail: `Merchant ${shortId(row.merchant_id, 8, 6)}`,
       });
     }
-
-    const auditByMandateId = new Map<
-      string,
-      {
-        id: string;
-        action: string;
-        amountMinor?: string;
-        txHash?: string;
-        concordiumAgentId?: string;
-        walletAddress?: string;
-        createdAt: string;
-      }
-    >();
-    const parsedAudits: Array<{
-      id: string;
-      mandateId: string | null;
-      action: string;
-      amountMinor: string;
-      txHash?: string;
-      concordiumAgentId: string;
-      walletAddress?: string;
-      createdAt: string;
-    }> = [];
 
     for (const row of auditRes.rows) {
       let parsed: {
@@ -163,113 +138,33 @@ async function loadConcordiumActivity(): Promise<{
         typeof parsed.txHash === "string" && parsed.txHash.trim()
           ? parsed.txHash.trim()
           : undefined;
+      if (txHash && seenTxHashes.has(txHash)) continue;
+      if (txHash) seenTxHashes.add(txHash);
       const agentId =
         typeof parsed.concordiumAgentId === "string" &&
         parsed.concordiumAgentId.trim()
           ? parsed.concordiumAgentId.trim()
           : concordiumAgentId;
       const walletAddress =
-        typeof parsed.walletAddress === "string" && parsed.walletAddress.trim()
+        row.owner_address ||
+        (typeof parsed.walletAddress === "string" && parsed.walletAddress.trim()
           ? parsed.walletAddress.trim()
-          : undefined;
-      const entry = {
-        id: row.id,
-        mandateId: row.mandate_id,
-        action: row.action,
-        amountMinor,
-        ...(txHash ? { txHash } : {}),
-        ...(walletAddress ? { walletAddress } : {}),
-        concordiumAgentId: agentId,
-        createdAt: row.created_at.toISOString(),
-      };
-      parsedAudits.push(entry);
-      if (row.mandate_id && !auditByMandateId.has(row.mandate_id)) {
-        auditByMandateId.set(row.mandate_id, entry);
-      }
-    }
-
-    const consumedAuditIds = new Set<string>();
-    let prevAvailable = 1_000_000n;
-
-    for (const mandate of mandatesRes.rows) {
-      const cap = BigInt(mandate.cap_minor);
-      const consumed = BigInt(mandate.consumed_minor);
-      const nextAvailable =
-        mandate.status === "CLOSED"
-          ? 0n
-          : cap > consumed
-            ? cap - consumed
-            : 0n;
-
-      if (attemptMandateIds.has(mandate.id)) {
-        prevAvailable = nextAvailable;
-        continue;
-      }
-
-      const auditMatch = auditByMandateId.get(mandate.id);
-      if (auditMatch) {
-        consumedAuditIds.add(auditMatch.id);
-        if (auditMatch.txHash && seenTxHashes.has(auditMatch.txHash)) {
-          prevAvailable = nextAvailable;
-          continue;
-        }
-        if (auditMatch.txHash) seenTxHashes.add(auditMatch.txHash);
-        const isFund = auditMatch.action === "EARMARK_FUNDED";
-        events.push({
-          id: `audit-${auditMatch.id}`,
-          type: isFund ? "Funded Earmark" : "Defunded Earmark",
-          tone: isFund ? "info" : "warning",
-          amountMinor: auditMatch.amountMinor || "0",
-          concordiumAgentId: auditMatch.concordiumAgentId || concordiumAgentId,
-          ...(auditMatch.walletAddress
-            ? { walletAddress: auditMatch.walletAddress }
-            : {}),
-          ...(auditMatch.txHash
-            ? {
-                txHash: auditMatch.txHash,
-                explorerUrl: buildConcordiumTxUrl(auditMatch.txHash),
-              }
-            : {}),
-          createdAt: auditMatch.createdAt,
-        });
-      } else {
-        const delta = nextAvailable - prevAvailable;
-        if (delta !== 0n) {
-          const isFund = delta > 0n;
-          events.push({
-            id: `mandate-${mandate.id}`,
-            type: isFund ? "Funded Earmark" : "Defunded Earmark",
-            tone: isFund ? "info" : "warning",
-            amountMinor: (isFund ? delta : -delta).toString(),
-            concordiumAgentId,
-            createdAt: mandate.created_at.toISOString(),
-          });
-        }
-      }
-      prevAvailable = nextAvailable;
-    }
-
-    for (const auditRow of parsedAudits) {
-      if (consumedAuditIds.has(auditRow.id)) continue;
-      if (auditRow.txHash && seenTxHashes.has(auditRow.txHash)) continue;
-      if (auditRow.txHash) seenTxHashes.add(auditRow.txHash);
-      const isFund = auditRow.action === "EARMARK_FUNDED";
+          : undefined);
+      const isFund = row.action === "EARMARK_FUNDED";
       events.push({
-        id: `audit-${auditRow.id}`,
+        id: `audit-${row.id}`,
         type: isFund ? "Funded Earmark" : "Defunded Earmark",
         tone: isFund ? "info" : "warning",
-        amountMinor: auditRow.amountMinor,
-        concordiumAgentId: auditRow.concordiumAgentId,
-        ...(auditRow.walletAddress
-          ? { walletAddress: auditRow.walletAddress }
-          : {}),
-        ...(auditRow.txHash
+        amountMinor,
+        concordiumAgentId: agentId,
+        ...(walletAddress ? { walletAddress } : {}),
+        ...(txHash
           ? {
-              txHash: auditRow.txHash,
-              explorerUrl: buildConcordiumTxUrl(auditRow.txHash),
+              txHash,
+              explorerUrl: buildConcordiumTxUrl(txHash),
             }
           : {}),
-        createdAt: auditRow.createdAt,
+        createdAt: row.created_at.toISOString(),
       });
     }
 
@@ -283,14 +178,17 @@ async function loadConcordiumActivity(): Promise<{
     await pool?.end().catch(() => {});
   }
 
-  return { concordiumAgentId, events };
+  return { concordiumAgentId, agentAddress, authenticatedOwnerAddress, events };
 }
 
 export default async function Page() {
-  const { concordiumAgentId, events } = await loadConcordiumActivity();
+  const { concordiumAgentId, agentAddress, authenticatedOwnerAddress, events } =
+    await loadConcordiumActivity();
   return (
     <ConcordiumActivityFeed
       concordiumAgentId={concordiumAgentId}
+      agentAddress={agentAddress}
+      authenticatedOwnerAddress={authenticatedOwnerAddress}
       events={events}
     />
   );

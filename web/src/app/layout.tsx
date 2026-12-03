@@ -79,10 +79,7 @@ export default async function RootLayout({
         <footer className="workspace-footer">
           <Brand />
           {publicMode ? (
-            <>
-              <p>Compare merchant offers and review the evidence.</p>
-              <span>Payment execution is disabled.</span>
-            </>
+            <p>Compare merchant offers and review the evidence.</p>
           ) : (
             <>
               <p>Purpose-bound payments for autonomous agents.</p>

@@ -1,12 +1,51 @@
 # Earmark PayPal — active handoff and change log
 
-Last updated: **2026-11-25**
+Last updated: **2026-12-02**
 
 This is the active handoff for Earmark PayPal. The inherited root `HANDOFF` file
 contains original Monad project history. All future changes must be recorded
 here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
+
+- **2026-12-02: `/judge` pre-funded Testnet sandbox route upgraded to 50% live
+  Testnet balance cap with Exit Sandbox banner across `/`, `/mandates`, and
+  `/activity`.** Added `getHalfAgentTestnetBalanceMinor()` in
+  `web/src/lib/concordium.ts` (gRPC `getAccountInfo` -> `floor(microCcd / 2)`),
+  updated `GET /judge` (`web/src/app/judge/route.ts`) to seed an `ACTIVE`
+  `judge-sandbox` mandate capped at 50% of the live backend Testnet agent
+  balance (with `approved_merchants` seeded and `HttpOnly` `earmark_session`
+  cookie + `307` redirect to `/`), kept `POST /api/concordium/balance` blocked
+  (`403`) in Judge Sandbox mode, and added the `Judge Sandbox Mode · Pre-funded
+  with 50% of Testnet pool (Fund/Defund disabled)` banner + `Exit Sandbox`
+  control across `/`, `/mandates`, and `/activity`.
+
+- **2026-12-02: Interactive CIS-8004 badge popover and 3-check policy receipt
+  strip added.** Added [`ConcordiumAgentBadge`](web/src/components/concordium-settle.tsx)
+  (clickable CIS-8004 top-bar badge across `/`, `/mandates`, and `/activity`
+  opening a popover with `Verified by Concordium` / CIS-8004 Registry status,
+  full identifier with one-click Copy, `Concordium Testnet` network, and
+  canonical `https://ccdexplorer.io/testnet/account/<address>` explorer link)
+  and [`ConcordiumPolicyReceiptStrip`](web/src/components/concordium-settle.tsx)
+  (compact 3-pill `Cap`, `Merchant`, and `Gas` pre-sign policy breakdown on `/`
+  checkout receipts/blocks and `/activity` `x402 Settlement`/`Blocked` rows),
+  with zero new dependencies and zero DB or auth changes.
+
+- **2026-11-30: Per-user Concordium wallet isolation (`owner_address`) and
+  wallet-connection gating implemented.** Added idempotent
+  `database/paypal/002_owner_address.sql` and runtime `ensureOwnerAddressColumns`
+  guard adding nullable, indexed `owner_address TEXT` to
+  `earmark_paypal.{mandates,attempts,audit}` (preserving all legacy
+  `owner_address IS NULL` rows and existing triggers). Added stateless
+  HMAC-signed `earmark_session` `HttpOnly` cookie auth (`web/src/lib/concordium-session.ts`
+  and `/api/auth/{challenge,verify,logout}` verifying Concordium wallet
+  `signMessage` signatures via `@concordium/web-sdk`). Scoped
+  `/api/concordium/balance`, `/api/concordium/settle`, `/mandates`, and personal
+  `/activity` rows strictly to the authenticated `owner_address` (defaulting new
+  wallets to `0.0000 CCD`, verifying finalized on-chain CCD funding transfers,
+  returning `401` on unauthenticated `POST`s, and keeping public `x402`
+  settlements/blocks visible on `/activity`). Gated `/`, `/mandates`, and
+  `/activity` UI controls until wallet sign-in.
 
 - **2026-11-27: Dual Concordium balance readout & optional Browser Wallet top-up
   added.** Added `GET /api/concordium/balance` (fetching live Testnet microCCD
@@ -9860,3 +9899,104 @@ Changes:
 Checks:
 - `git diff` verified only the explorer URL string changed in code/docs/templates.
 - `npm run build --workspace @flint/web`: passed (`exit code 0`, all routes built cleanly).
+
+### 2026-11-30 — Per-user Concordium wallet isolation (`owner_address`) & wallet-connection gating
+
+Request: Implement per-user wallet isolation and wallet-connection gating across Earmark so each connected Concordium Wallet address (`owner_address`) has its own isolated Earmark balance, spending mandate, and x402 checkout session, with zero new npm dependencies, stateless HMAC `HttpOnly` cookie auth, intact PostgreSQL triggers, and preserved legacy `owner_address IS NULL` public `/activity` rows.
+
+Changes:
+- `database/paypal/002_owner_address.sql` (new): idempotent migration adding nullable `owner_address TEXT` and partial indexes (`WHERE owner_address IS NOT NULL`) to `earmark_paypal.mandates`, `earmark_paypal.attempts`, and `earmark_paypal.audit` without altering existing rows or triggers (`protect_mandate`, `protect_attempt`, `audit_append_only`, `check_ledger`).
+- `web/src/lib/concordium.ts`: added cached idempotent `ensureOwnerAddressColumns(pool)`, `verifyWalletMessageSignature` (`ConcordiumGRPCNodeClient.getAccountInfo` + `verifyMessageSignature` / `verifyAccountSignature`), and `verifyFinalizedCcdTransfer` (`waitForTransactionFinalization` checking sender, recipient, and exact `microCcdAmount`).
+- `web/src/lib/concordium-session.ts` (new): stateless HMAC-SHA256 challenge & `earmark_session` `HttpOnly` (`SameSite=Lax`) cookie helpers using Node `node:crypto` and Next.js `cookies()`.
+- `web/src/app/api/auth/challenge/route.ts` (new), `web/src/app/api/auth/verify/route.ts` (new), `web/src/app/api/auth/logout/route.ts` (new): wallet `signMessage` challenge, `@concordium/web-sdk` signature verification + cookie issuance, and cookie clear on disconnect.
+- `web/src/app/api/concordium/balance/route.ts`: scoped `GET`/`POST` strictly to authenticated `owner_address` (`401 UNAUTHORIZED` on unauthenticated `POST`), defaulted new/disconnected wallets to `0.0000 CCD`, verified finalized on-chain CCD transfers + replay guard on `fund`, swept strictly to `owner_address` on `defund`, seeded `approved_merchants` for new mandates, and recorded `owner_address` on `mandates` and `audit`.
+- `web/src/app/api/concordium/settle/route.ts`: required authenticated `owner_address` (`401 UNAUTHORIZED`), enforced `authorize(...)` strictly against `owner_address`'s active mandate (returning `403 BUDGET_EXHAUSTED` when unfunded), deducted spend via `reserved_minor` / `consumed_minor` within a `FOR UPDATE` transaction, and recorded `owner_address` on `attempts` and `audit`.
+- `web/src/app/mandates/page.tsx`, `web/src/app/activity/page.tsx`: scoped `/mandates` and personal `Funded Earmark` / `Defunded Earmark` `/activity` queries to authenticated `owner_address` while preserving public `x402 Settlement` and `Blocked` receipts (including legacy `owner_address IS NULL` rows).
+- `web/src/lib/concordium-wallet.ts`: added `authenticateConcordiumWallet` (`connect` -> `/api/auth/challenge` -> `signMessage` -> `/api/auth/verify`) and `logoutConcordiumSession`.
+- `web/src/components/paypal-agent-console.tsx`, `web/src/components/purchasing-chat.tsx`, `web/src/components/public-paypal-pages.tsx`, `web/src/components/concordium-settle.tsx`: gated `/`, `/mandates`, and `/activity` controls behind verified wallet session (`EARMARK BALANCE: 0.0000 CCD` / `Wallet Locked`, disabled prompt input / `Fund Earmark` / `Defund Earmark`, `"Connect Concordium Wallet to unlock your vault"` prompt, and locked `/mandates` view when disconnected).
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax check passed on all 8 modified/added `.ts` files.
+- Verified `@concordium/web-sdk` root exports and `AccountInfo` / `TransferSummary` / `verifyMessageSignature` signatures against `Concordium/concordium-node-sdk-js` via `gh api`.
+- Local `npm ci` / `npm run build --workspace @flint/web` could not run inside this VM because `registry.npmjs.org` is unreachable (`EAI_AGAIN`) and `node_modules` is not pre-installed in the VM; build verification relies on GitHub Actions CI / Vercel after push.
+- Neon `DATABASE_URL` is not present in this VM, so `002_owner_address.sql` was not executed directly from the VM; `ensureOwnerAddressColumns(pool)` executes the identical idempotent `ADD COLUMN IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statements automatically on first DB request, and `database/paypal/002_owner_address.sql` can also be applied manually against Neon.
+
+### 2026-12-02 — Interactive CIS-8004 badge popover & 3-check policy receipt strip
+
+Request: Add an interactive CIS-8004 verification popover on the top-bar badge across `/`, `/mandates`, and `/activity`, and a compact 3-check pre-sign policy receipt strip (`Cap`, `Merchant`, `Gas`) on `/` checkout settlement/block cards and `/activity` `x402 Settlement` and `Blocked` rows, with zero new dependencies, zero DB/auth changes, and canonical `https://ccdexplorer.io/testnet/...` links.
+
+Changes:
+- `web/src/components/concordium-settle.tsx`: added `ConcordiumAgentBadge` (clickable CIS-8004 badge pill with outside-click/Escape-dismissible popover showing `Verified by Concordium` / `CIS-8004 Agent Registry`, full identifier with one-click Copy, `Concordium Testnet`, and `View Agent on CCDExplorer ↗` link using `https://ccdexplorer.io/testnet/account/<rawAddress>`) and `ConcordiumPolicyReceiptStrip` (3-pill `Cap`, `Merchant`, `Gas` strip); wired `ConcordiumPolicyReceiptStrip` into `ConcordiumReceiptSummary` and `ConcordiumSettleControl` (capturing existing `payTo` from `POST /api/concordium/settle`).
+- `web/src/components/paypal-agent-console.tsx`: replaced the static top-bar CIS-8004 badge on `/` with `ConcordiumAgentBadge`.
+- `web/src/components/public-paypal-pages.tsx`: replaced the static CIS-8004 badges on `/activity` and `/mandates` with `ConcordiumAgentBadge` and rendered `ConcordiumPolicyReceiptStrip` on `x402 Settlement` and `Blocked` rows in `ConcordiumActivityFeed`.
+- `web/src/app/activity/page.tsx`: passed `agentAddress` and attempt `merchantId` / `errorCode` from existing query rows to `ConcordiumActivityFeed`.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Verified zero `testnet.ccdexplorer.io` URLs in modified files and verified `exactOptionalPropertyTypes` / `noUncheckedIndexedAccess` prop compatibility.
+- `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the production build after push.
+
+### 2026-12-02 — Concordium Testnet CCD faucet helper in Fund Earmark popover
+
+Request: Add a subtle one-line Testnet CCD faucet helper (`Need Testnet CCD? Open Concordium Wallet → Activity → Request CCD` + `Guide ↗` link to `https://docs.concordium.com/en/mainnet/tutorials/plt/request-ccd.html`) inside the `Fund Earmark` wallet popover in `web/src/components/paypal-agent-console.tsx`, with zero new dependencies and zero backend/schema/auth changes.
+
+Changes:
+- `web/src/components/paypal-agent-console.tsx`: added the muted helper line and external `Guide ↗` link right below the `Fund Earmark` / `Defund Earmark` button row in the Concordium Wallet popover.
+- `HANDOFF-PAYPAL.md`: recorded this change.
+
+Checks:
+- Verified previous commit `d144b72` Vercel deployment succeeded (`state: "success"`).
+- `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
+
+### 2026-12-02 — `/judge` pre-funded Testnet sandbox route
+
+Request: Add a lightweight `GET /judge` route dropping hackathon judges into a pre-funded `0.05 CCD` Testnet sandbox session without Concordium Wallet setup, reusing `earmark_session` and existing `earmark_paypal` tables, blocking Fund/Defund in judge mode, and keeping `/` wallet-gated for normal users.
+
+Changes:
+- `web/src/lib/concordium-session.ts`: exported `JUDGE_SANDBOX_OWNER = "judge-sandbox"` and `isJudgeSandbox()`, and allowed `JUDGE_SANDBOX_OWNER` in `createSessionToken` and `verifySessionToken`.
+- `web/src/app/judge/page.tsx` (deleted) & `web/src/app/judge/route.ts` (new): replaced legacy PayPal demo page with `GET /judge` route handler that ensures `owner_address` columns exist, ensures an `ACTIVE` `0.05 CCD` (`50000` microCCD) mandate + `approved_merchants` row for `judge-sandbox`, sets the `HttpOnly` `SameSite=Lax` `earmark_session` cookie, and redirects `307` to `/`.
+- `web/src/app/api/concordium/balance/route.ts`: returned `isJudgeSandbox` in `GET` (skipping on-chain gRPC user balance lookup for `"judge-sandbox"`), and blocked `POST` (`fund`/`defund`) with HTTP `403` (`"Fund and Defund are disabled in Judge Sandbox mode."`).
+- `web/src/lib/concordium-wallet.ts`: added optional `isJudgeSandbox?: boolean` to `ConcordiumBalanceSnapshot`.
+- `web/src/components/paypal-agent-console.tsx`: unlocked checkout vault prompts when `isJudgeSandbox` is true, kept **Fund Earmark** and **Defund Earmark** disabled, showed `Judge Sandbox` in the wallet pill, and rendered the compact `Judge Sandbox Mode · Pre-funded Testnet pool (Fund/Defund disabled)` banner with an **Exit Sandbox** button calling `/api/auth/logout`.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks:
+- Node 22 `stripTypeScriptTypes` syntax check passed on `concordium-session.ts`, `judge/route.ts`, `balance/route.ts`, and `concordium-wallet.ts`.
+- Verified previous commit `700313d` Vercel deployment succeeded (`state: "success"`).
+- `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
+
+### 2026-12-02 — Upgrade `/judge` sandbox to 50% live Testnet balance cap & multi-page Exit Sandbox banner
+
+Request: Cap the `/judge` pre-funded Testnet sandbox mandate at 50% (`floor(balance / 2)`) of the backend Earmark Testnet account's live on-chain balance via `@concordium/web-sdk` gRPC `getAccountInfo`, and show the compact `Judge Sandbox Mode · Pre-funded with 50% of Testnet pool (Fund/Defund disabled)` banner + `Exit Sandbox` button across `/`, `/mandates`, and `/activity`.
+
+Changes:
+- `web/src/lib/concordium.ts`: added `getHalfAgentTestnetBalanceMinor()` querying `createTestnetGrpcClient().getAccountInfo(agentAddress)` -> `floor(microCcdAmount / 2n)` clamped within `earmark_paypal.mandates` `cap_minor` bounds.
+- `web/src/app/judge/route.ts`: updated `GET /judge` to seed the `judge-sandbox` `ACTIVE` mandate using `getHalfAgentTestnetBalanceMinor()` when no active/positive-balance sandbox mandate exists.
+- `web/src/components/paypal-agent-console.tsx`: updated the Judge Sandbox banner copy to `Judge Sandbox Mode · Pre-funded with 50% of Testnet pool (Fund/Defund disabled)`.
+- `web/src/components/public-paypal-pages.tsx`: added `JudgeSandboxBanner` and `Exit Sandbox` (calling `POST /api/auth/logout` and returning to `/`) to both `ConcordiumActivityFeed` and `ConcordiumMandatesView`, displaying `Judge Sandbox` in the wallet pill when active.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks:
+- Node 22 `stripTypeScriptTypes` syntax check passed on `web/src/lib/concordium.ts` and `web/src/app/judge/route.ts`.
+- Verified previous commit `0266af4` Vercel deployment succeeded (`state: "success"`).
+- `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
+
+### 2026-12-02 — Remove outdated payment-disabled footer notice and legacy Brand label
+
+Request: Remove the outdated `"Payment execution is disabled."` footer text and replace the leftover `"Earmark PayPal"` footer brand label with `"Earmark"`.
+
+Changes:
+- `web/src/app/layout.tsx`: removed `<span>Payment execution is disabled.</span>` from `.workspace-footer`.
+- `web/src/components/glass.tsx`: updated `<Brand />` alt text and label from `"Earmark PayPal"` to `"Earmark"`.
+- `HANDOFF-PAYPAL.md`: recorded this change.
+
+Checks:
+- Verified previous commit `bdbeee8` Vercel deployment succeeded (`state: "success"`).
+- `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
+
+
+
+
+
+

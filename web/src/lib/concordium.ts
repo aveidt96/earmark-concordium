@@ -1,5 +1,6 @@
 import "server-only";
 import { resolve } from "node:path";
+import type pg from "pg";
 import {
   AccountAddress,
   AccountTransactionType,
@@ -7,6 +8,11 @@ import {
   CcdAmount,
   signTransaction,
   TransactionExpiry,
+  TransactionHash,
+  TransactionKindString,
+  TransactionSummaryType,
+  verifyMessageSignature,
+  type AccountTransactionSignature,
 } from "@concordium/web-sdk";
 import {
   ConcordiumGRPCNodeClient,
@@ -256,4 +262,134 @@ export function createConcordiumFacilitatorScheme(
     signer,
     requireFinalization: true,
   });
+}
+
+function createTestnetGrpcClient(): ConcordiumGRPCNodeClient {
+  const [host, port] = parseGrpcUrl(
+    getConcordiumGrpcUrl(CONCORDIUM_TESTNET_CAIP2),
+  );
+  return new ConcordiumGRPCNodeClient(host, port, credentials.createSsl());
+}
+
+let ownerAddressSchemaReady: Promise<void> | null = null;
+
+export function ensureOwnerAddressColumns(pool: pg.Pool): Promise<void> {
+  if (!ownerAddressSchemaReady) {
+    ownerAddressSchemaReady = (async () => {
+      await pool.query(
+        `ALTER TABLE earmark_paypal.mandates ADD COLUMN IF NOT EXISTS owner_address TEXT`,
+      );
+      await pool.query(
+        `ALTER TABLE earmark_paypal.attempts ADD COLUMN IF NOT EXISTS owner_address TEXT`,
+      );
+      await pool.query(
+        `ALTER TABLE earmark_paypal.audit ADD COLUMN IF NOT EXISTS owner_address TEXT`,
+      );
+      await pool.query(
+        `CREATE INDEX IF NOT EXISTS mandates_owner_address_created_idx
+         ON earmark_paypal.mandates (owner_address, created_at DESC)
+         WHERE owner_address IS NOT NULL`,
+      );
+      await pool.query(
+        `CREATE INDEX IF NOT EXISTS attempts_owner_address_created_idx
+         ON earmark_paypal.attempts (owner_address, created_at DESC)
+         WHERE owner_address IS NOT NULL`,
+      );
+      await pool.query(
+        `CREATE INDEX IF NOT EXISTS audit_owner_address_created_idx
+         ON earmark_paypal.audit (owner_address, created_at DESC)
+         WHERE owner_address IS NOT NULL`,
+      );
+    })().catch((err) => {
+      ownerAddressSchemaReady = null;
+      throw err;
+    });
+  }
+  return ownerAddressSchemaReady;
+}
+
+export async function verifyWalletMessageSignature(
+  address: string,
+  message: string,
+  signature: AccountTransactionSignature,
+): Promise<boolean> {
+  if (!CONCORDIUM_ADDRESS_REGEX.test(address)) return false;
+  const client = createTestnetGrpcClient();
+  const accountAddress = AccountAddress.fromBase58(address);
+  const accountInfo = await client.getAccountInfo(accountAddress);
+  return verifyMessageSignature(message, signature, accountInfo);
+}
+
+export async function verifyFinalizedCcdTransfer(params: {
+  txHash: string;
+  expectedSender: string;
+  expectedRecipient: string;
+  expectedMicroCcd: bigint;
+  timeoutMs?: number;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const {
+    txHash,
+    expectedSender,
+    expectedRecipient,
+    expectedMicroCcd,
+    timeoutMs = 30_000,
+  } = params;
+  if (!/^[0-9a-fA-F]{64}$/.test(txHash)) {
+    return { ok: false, error: "INVALID_TX_HASH" };
+  }
+  const client = createTestnetGrpcClient();
+  const outcome = await client.waitForTransactionFinalization(
+    TransactionHash.fromHexString(txHash),
+    timeoutMs,
+  );
+  const { summary } = outcome;
+  if (!summary) {
+    throw new Error("Transaction summary not available yet.");
+  }
+  if (summary.type !== TransactionSummaryType.AccountTransaction) {
+    throw new Error("Transaction is not an account transaction.");
+  }
+  if (summary.transactionType !== TransactionKindString.Transfer) {
+    throw new Error("Transaction is not a standard CCD transfer.");
+  }
+  if (
+    !AccountAddress.equals(
+      summary.sender,
+      AccountAddress.fromBase58(expectedSender),
+    )
+  ) {
+    return { ok: false, error: "TX_SENDER_MISMATCH" };
+  }
+  if (
+    !AccountAddress.equals(
+      summary.transfer.to,
+      AccountAddress.fromBase58(expectedRecipient),
+    )
+  ) {
+    return { ok: false, error: "TX_RECIPIENT_MISMATCH" };
+  }
+  if (summary.transfer.amount.microCcdAmount !== expectedMicroCcd) {
+    return { ok: false, error: "TX_AMOUNT_MISMATCH" };
+  }
+  return { ok: true };
+}
+
+const MAX_MANDATE_CAP_MINOR = 999_999_999_999_999_999n;
+
+export async function getHalfAgentTestnetBalanceMinor(): Promise<string> {
+  const { agentAddress } = getPublicConcordiumAgentInfo();
+  if (!agentAddress || !CONCORDIUM_ADDRESS_REGEX.test(agentAddress)) {
+    throw new Error("MISSING_CONCORDIUM_AGENT_ADDRESS");
+  }
+  const client = createTestnetGrpcClient();
+  const info = await client.getAccountInfo(
+    AccountAddress.fromBase58(agentAddress),
+  );
+  const microCcd = info.accountAmount?.microCcdAmount ?? 0n;
+  const half = microCcd / 2n;
+  if (half <= 0n) {
+    throw new Error("AGENT_TESTNET_BALANCE_INSUFFICIENT");
+  }
+  const capped = half > MAX_MANDATE_CAP_MINOR ? MAX_MANDATE_CAP_MINOR : half;
+  return capped.toString();
 }

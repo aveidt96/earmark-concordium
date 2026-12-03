@@ -1,15 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  connectConcordiumWallet,
-  detectConnectedConcordiumAccount,
+  authenticateConcordiumWallet,
   fetchConcordiumBalance,
   formatCcdFromMicro,
+  logoutConcordiumSession,
 } from "../lib/concordium-wallet";
-import { shortConcordium } from "./concordium-settle";
+import {
+  ConcordiumAgentBadge,
+  ConcordiumPolicyReceiptStrip,
+  shortConcordium,
+} from "./concordium-settle";
 import { Brand, Icon, Panel } from "./glass";
 import { PayPalResearchConsole } from "./paypal-agent-console";
 import { ThemeSelector, useTheme } from "./theme-provider";
@@ -148,6 +152,8 @@ export interface ConcordiumActivityEvent {
   tone: "success" | "info" | "warning" | "danger";
   amountMinor: string;
   concordiumAgentId: string;
+  merchantId?: string;
+  errorCode?: string;
   txHash?: string;
   explorerUrl?: string;
   createdAt: string;
@@ -161,37 +167,107 @@ function formatActivityTimestamp(iso: string): string {
   return `${date.toISOString().replace("T", " ").slice(0, 19)} UTC`;
 }
 
+function JudgeSandboxBanner({
+  busy,
+  onExit,
+}: {
+  busy: boolean;
+  onExit: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        flexWrap: "wrap",
+        gap: "8px 12px",
+        background: "#f3f4f1",
+        border: "1px solid #e4e6e0",
+        borderRadius: "14px",
+        padding: "10px 14px",
+        marginBottom: "16px",
+        fontSize: "13px",
+        color: "#11161c",
+      }}
+    >
+      <span>
+        <strong>Judge Sandbox Mode</strong> · Pre-funded with 50% of Testnet
+        pool (Fund/Defund disabled)
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onExit}
+        style={{
+          background: "#fff",
+          border: "1px solid #d5d8d0",
+          borderRadius: "10px",
+          padding: "5px 11px",
+          fontSize: "12.5px",
+          fontWeight: 500,
+          color: "#11161c",
+          cursor: busy ? "not-allowed" : "pointer",
+          whiteSpace: "nowrap",
+        }}
+      >
+        Exit Sandbox
+      </button>
+    </div>
+  );
+}
+
 export function ConcordiumActivityFeed({
   concordiumAgentId,
+  agentAddress,
+  authenticatedOwnerAddress,
   events,
 }: {
   concordiumAgentId: string;
+  agentAddress?: string | undefined;
+  authenticatedOwnerAddress: string | null;
   events: ConcordiumActivityEvent[];
 }) {
-  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const router = useRouter();
+  const [walletAddress, setWalletAddress] = useState<string | null>(
+    authenticatedOwnerAddress,
+  );
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletNote, setWalletNote] = useState("");
+  const isJudgeMode = walletAddress === "judge-sandbox";
 
   useEffect(() => {
-    void detectConnectedConcordiumAccount().then((acct) => {
-      if (acct) setWalletAddress(acct);
-    });
-  }, []);
+    setWalletAddress(authenticatedOwnerAddress);
+  }, [authenticatedOwnerAddress]);
 
   async function handleConnectWallet() {
     setWalletBusy(true);
     setWalletNote("");
     try {
-      const res = await connectConcordiumWallet();
+      const res = await authenticateConcordiumWallet();
       if (!res.installed) {
         setWalletNote("Install Concordium Wallet for Web to connect.");
         return;
       }
-      if (!res.account) {
-        setWalletNote("Wallet connection declined.");
+      if (!res.authenticated || !res.account) {
+        setWalletNote(res.error || "Wallet sign-in declined.");
         return;
       }
       setWalletAddress(res.account);
+      router.refresh();
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  async function handleExitSandbox() {
+    setWalletBusy(true);
+    try {
+      await logoutConcordiumSession();
+      setWalletAddress(null);
+      router.push("/");
+      router.refresh();
     } finally {
       setWalletBusy(false);
     }
@@ -202,11 +278,17 @@ export function ConcordiumActivityFeed({
       event.type === "Funded Earmark" || event.type === "Defunded Earmark";
     if (!isPersonal) return true;
     if (!walletAddress) return false;
-    return !event.walletAddress || event.walletAddress === walletAddress;
+    return event.walletAddress === walletAddress;
   });
 
   return (
     <main id="main" className="page-shell">
+      {isJudgeMode && (
+        <JudgeSandboxBanner
+          busy={walletBusy}
+          onExit={() => void handleExitSandbox()}
+        />
+      )}
       <header className="page-heading">
         <div>
           <h1>Activity</h1>
@@ -225,22 +307,11 @@ export function ConcordiumActivityFeed({
           }}
         >
           {concordiumAgentId ? (
-            <span
-              className="badge success"
-              style={{
-                background: "#fff",
-                border: "1px solid #e4e6e0",
-                padding: "8px 14px",
-                fontSize: "13px",
-              }}
-            >
-              <span
-                className="status-dot"
-                style={{ background: "#0e8f6a" }}
-                aria-hidden="true"
-              />
-              CIS-8004 · {shortConcordium(concordiumAgentId, 10, 6)}
-            </span>
+            <ConcordiumAgentBadge
+              concordiumAgentId={concordiumAgentId}
+              agentAddress={agentAddress}
+              compactLabel
+            />
           ) : null}
           {walletAddress ? (
             <span
@@ -269,7 +340,9 @@ export function ConcordiumActivityFeed({
                 }}
               />
               <span style={{ fontFamily: "var(--font-mono)", fontSize: "12px" }}>
-                {shortConcordium(walletAddress, 6, 4)}
+                {isJudgeMode
+                  ? "Judge Sandbox"
+                  : shortConcordium(walletAddress, 6, 4)}
               </span>
             </span>
           ) : null}
@@ -425,6 +498,14 @@ export function ConcordiumActivityFeed({
                     ) : null}
                     {event.detail ? <span>{event.detail}</span> : null}
                   </div>
+                  {(event.type === "x402 Settlement" ||
+                    event.type === "Blocked") && (
+                    <ConcordiumPolicyReceiptStrip
+                      settled={event.type === "x402 Settlement"}
+                      merchantId={event.merchantId}
+                      errorCode={event.errorCode}
+                    />
+                  )}
                 </div>
                 <div className="concordium-activity-proof">
                   {event.explorerUrl && event.txHash ? (
@@ -467,42 +548,74 @@ function formatGroupedMicro(value: string): string {
 export function ConcordiumMandatesView({
   concordiumAgentId,
   agentAddress,
+  authenticatedOwnerAddress,
   mandates,
 }: {
   concordiumAgentId: string;
   agentAddress: string;
+  authenticatedOwnerAddress: string | null;
   mandates: ConcordiumMandateRow[];
 }) {
-  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const router = useRouter();
+  const [walletAddress, setWalletAddress] = useState<string | null>(
+    authenticatedOwnerAddress,
+  );
   const [walletBalanceMicro, setWalletBalanceMicro] = useState<string | null>(
     null,
   );
   const [walletBusy, setWalletBusy] = useState(false);
+  const [walletNote, setWalletNote] = useState("");
+  const isJudgeMode = walletAddress === "judge-sandbox";
 
   useEffect(() => {
-    void detectConnectedConcordiumAccount().then((acct) => {
-      if (acct) {
-        setWalletAddress(acct);
-        void fetchConcordiumBalance(acct).then((snap) => {
-          if (snap?.userBalanceMicroCcd) {
-            setWalletBalanceMicro(snap.userBalanceMicroCcd);
-          }
-        });
-      }
-    });
-  }, []);
-
-  async function handleConnectWallet() {
-    setWalletBusy(true);
-    try {
-      const res = await connectConcordiumWallet();
-      if (res.account) {
-        setWalletAddress(res.account);
-        const snap = await fetchConcordiumBalance(res.account);
+    setWalletAddress(authenticatedOwnerAddress);
+    if (authenticatedOwnerAddress && authenticatedOwnerAddress !== "judge-sandbox") {
+      void fetchConcordiumBalance().then((snap) => {
         if (snap?.userBalanceMicroCcd) {
           setWalletBalanceMicro(snap.userBalanceMicroCcd);
         }
+      });
+    } else {
+      setWalletBalanceMicro(null);
+    }
+  }, [authenticatedOwnerAddress]);
+
+  async function handleConnectWallet() {
+    setWalletBusy(true);
+    setWalletNote("");
+    try {
+      const res = await authenticateConcordiumWallet();
+      if (!res.installed) {
+        setWalletNote("Install Concordium Wallet for Web to connect.");
+        return;
       }
+      if (!res.authenticated || !res.account) {
+        setWalletNote(res.error || "Wallet sign-in declined.");
+        return;
+      }
+      setWalletAddress(res.account);
+      const snap = await fetchConcordiumBalance();
+      if (snap?.userBalanceMicroCcd) {
+        setWalletBalanceMicro(snap.userBalanceMicroCcd);
+      }
+      router.refresh();
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  async function handleDisconnectWallet() {
+    const exitingSandbox = isJudgeMode;
+    setWalletBusy(true);
+    try {
+      await logoutConcordiumSession();
+      setWalletAddress(null);
+      setWalletBalanceMicro(null);
+      setWalletNote("");
+      if (exitingSandbox) {
+        router.push("/");
+      }
+      router.refresh();
     } finally {
       setWalletBusy(false);
     }
@@ -525,6 +638,12 @@ export function ConcordiumMandatesView({
 
   return (
     <main id="main" className="page-shell">
+      {isJudgeMode && (
+        <JudgeSandboxBanner
+          busy={walletBusy}
+          onExit={() => void handleDisconnectWallet()}
+        />
+      )}
       <header
         className="page-heading"
         style={{
@@ -551,31 +670,27 @@ export function ConcordiumMandatesView({
             gap: "8px",
           }}
         >
-          <span
-            className="badge success"
-            style={{
-              background: "#fff",
-              border: "1px solid #e4e6e0",
-              padding: "8px 14px",
-              fontSize: "13px",
-              whiteSpace: "nowrap",
-            }}
-          >
-            <span
-              className="status-dot"
-              style={{ background: "#0e8f6a" }}
-              aria-hidden="true"
-            />
-            {concordiumAgentId
-              ? `Verified by Concordium (CIS-8004) · ${shortConcordium(concordiumAgentId, 10, 6)}`
-              : "Verified by Concordium (CIS-8004)"}
-          </span>
+          <ConcordiumAgentBadge
+            concordiumAgentId={concordiumAgentId}
+            agentAddress={agentAddress}
+          />
           <button
             type="button"
             disabled={walletBusy}
             onClick={() => {
-              if (!walletAddress) void handleConnectWallet();
+              if (walletAddress) {
+                void handleDisconnectWallet();
+              } else {
+                void handleConnectWallet();
+              }
             }}
+            title={
+              isJudgeMode
+                ? "Click to exit Judge Sandbox"
+                : walletAddress
+                  ? "Click to disconnect wallet"
+                  : "Connect Concordium Wallet"
+            }
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -587,15 +702,25 @@ export function ConcordiumMandatesView({
               fontSize: "13px",
               fontWeight: 500,
               color: "#11161c",
-              cursor: walletAddress
-                ? "default"
-                : walletBusy
-                  ? "not-allowed"
-                  : "pointer",
+              cursor: walletBusy ? "not-allowed" : "pointer",
               whiteSpace: "nowrap",
             }}
           >
-            {walletAddress ? (
+            {isJudgeMode ? (
+              <>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: "8px",
+                    height: "8px",
+                    borderRadius: "999px",
+                    background: "#0e8f6a",
+                    display: "inline-block",
+                  }}
+                />
+                <span>Judge Sandbox</span>
+              </>
+            ) : walletAddress ? (
               <>
                 <span
                   aria-hidden="true"
@@ -625,13 +750,83 @@ export function ConcordiumMandatesView({
             ) : (
               <>
                 <Icon name="wallet" />
-                <span>{walletBusy ? "Connecting…" : "Connect Wallet"}</span>
+                <span>{walletBusy ? "Signing in…" : "Connect Wallet"}</span>
               </>
             )}
           </button>
         </div>
       </header>
 
+      {!walletAddress ? (
+        <section
+          aria-label="Wallet locked"
+          style={{
+            background: "#fff",
+            border: "1px solid #e4e6e0",
+            borderRadius: "20px",
+            padding: "28px 24px",
+            display: "grid",
+            gap: "12px",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: "10px",
+            }}
+          >
+            <h2 style={{ margin: 0, fontSize: "18px", color: "#11161c" }}>
+              Connect Concordium Wallet to unlock your vault
+            </h2>
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                borderRadius: "999px",
+                padding: "5px 12px",
+                fontSize: "12px",
+                fontWeight: 600,
+                background: "#f3f4f1",
+                color: "#5b6470",
+              }}
+            >
+              Wallet Locked
+            </span>
+          </div>
+          <p style={{ margin: 0, fontSize: "14px", color: "#5b6470" }}>
+            Connect and sign with your Concordium Wallet to view or manage your
+            personal spending mandate and Earmark balance.
+          </p>
+          {walletNote && (
+            <p style={{ margin: 0, fontSize: "12.5px", color: "#B3261E" }}>
+              {walletNote}
+            </p>
+          )}
+          <div>
+            <button
+              type="button"
+              disabled={walletBusy}
+              onClick={() => void handleConnectWallet()}
+              style={{
+                background: "#0d131a",
+                color: "#fff",
+                border: "1px solid #0d131a",
+                borderRadius: "12px",
+                padding: "10px 18px",
+                fontSize: "14px",
+                fontWeight: 500,
+                cursor: walletBusy ? "not-allowed" : "pointer",
+                opacity: walletBusy ? 0.65 : 1,
+              }}
+            >
+              {walletBusy ? "Signing in…" : "Connect Wallet"}
+            </button>
+          </div>
+        </section>
+      ) : (
       <div
         style={{
           display: "grid",
@@ -874,6 +1069,7 @@ export function ConcordiumMandatesView({
           </article>
         ))}
       </div>
+      )}
     </main>
   );
 }
