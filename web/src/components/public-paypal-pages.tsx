@@ -167,6 +167,57 @@ function formatActivityTimestamp(iso: string): string {
   return `${date.toISOString().replace("T", " ").slice(0, 19)} UTC`;
 }
 
+function JudgeSandboxBanner({
+  busy,
+  onExit,
+}: {
+  busy: boolean;
+  onExit: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        flexWrap: "wrap",
+        gap: "8px 12px",
+        background: "#f3f4f1",
+        border: "1px solid #e4e6e0",
+        borderRadius: "14px",
+        padding: "10px 14px",
+        marginBottom: "16px",
+        fontSize: "13px",
+        color: "#11161c",
+      }}
+    >
+      <span>
+        <strong>Judge Sandbox Mode</strong> · Pre-funded with 50% of Testnet
+        pool (Fund/Defund disabled)
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onExit}
+        style={{
+          background: "#fff",
+          border: "1px solid #d5d8d0",
+          borderRadius: "10px",
+          padding: "5px 11px",
+          fontSize: "12.5px",
+          fontWeight: 500,
+          color: "#11161c",
+          cursor: busy ? "not-allowed" : "pointer",
+          whiteSpace: "nowrap",
+        }}
+      >
+        Exit Sandbox
+      </button>
+    </div>
+  );
+}
+
 export function ConcordiumActivityFeed({
   concordiumAgentId,
   agentAddress,
@@ -184,6 +235,7 @@ export function ConcordiumActivityFeed({
   );
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletNote, setWalletNote] = useState("");
+  const isJudgeMode = walletAddress === "judge-sandbox";
 
   useEffect(() => {
     setWalletAddress(authenticatedOwnerAddress);
@@ -209,6 +261,18 @@ export function ConcordiumActivityFeed({
     }
   }
 
+  async function handleExitSandbox() {
+    setWalletBusy(true);
+    try {
+      await logoutConcordiumSession();
+      setWalletAddress(null);
+      router.push("/");
+      router.refresh();
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
   const visibleEvents = events.filter((event) => {
     const isPersonal =
       event.type === "Funded Earmark" || event.type === "Defunded Earmark";
@@ -219,6 +283,12 @@ export function ConcordiumActivityFeed({
 
   return (
     <main id="main" className="page-shell">
+      {isJudgeMode && (
+        <JudgeSandboxBanner
+          busy={walletBusy}
+          onExit={() => void handleExitSandbox()}
+        />
+      )}
       <header className="page-heading">
         <div>
           <h1>Activity</h1>
@@ -270,7 +340,9 @@ export function ConcordiumActivityFeed({
                 }}
               />
               <span style={{ fontFamily: "var(--font-mono)", fontSize: "12px" }}>
-                {shortConcordium(walletAddress, 6, 4)}
+                {isJudgeMode
+                  ? "Judge Sandbox"
+                  : shortConcordium(walletAddress, 6, 4)}
               </span>
             </span>
           ) : null}
@@ -493,10 +565,11 @@ export function ConcordiumMandatesView({
   );
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletNote, setWalletNote] = useState("");
+  const isJudgeMode = walletAddress === "judge-sandbox";
 
   useEffect(() => {
     setWalletAddress(authenticatedOwnerAddress);
-    if (authenticatedOwnerAddress) {
+    if (authenticatedOwnerAddress && authenticatedOwnerAddress !== "judge-sandbox") {
       void fetchConcordiumBalance().then((snap) => {
         if (snap?.userBalanceMicroCcd) {
           setWalletBalanceMicro(snap.userBalanceMicroCcd);
@@ -532,12 +605,16 @@ export function ConcordiumMandatesView({
   }
 
   async function handleDisconnectWallet() {
+    const exitingSandbox = isJudgeMode;
     setWalletBusy(true);
     try {
       await logoutConcordiumSession();
       setWalletAddress(null);
       setWalletBalanceMicro(null);
       setWalletNote("");
+      if (exitingSandbox) {
+        router.push("/");
+      }
       router.refresh();
     } finally {
       setWalletBusy(false);
@@ -561,6 +638,12 @@ export function ConcordiumMandatesView({
 
   return (
     <main id="main" className="page-shell">
+      {isJudgeMode && (
+        <JudgeSandboxBanner
+          busy={walletBusy}
+          onExit={() => void handleDisconnectWallet()}
+        />
+      )}
       <header
         className="page-heading"
         style={{
@@ -601,7 +684,13 @@ export function ConcordiumMandatesView({
                 void handleConnectWallet();
               }
             }}
-            title={walletAddress ? "Click to disconnect wallet" : "Connect Concordium Wallet"}
+            title={
+              isJudgeMode
+                ? "Click to exit Judge Sandbox"
+                : walletAddress
+                  ? "Click to disconnect wallet"
+                  : "Connect Concordium Wallet"
+            }
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -617,7 +706,21 @@ export function ConcordiumMandatesView({
               whiteSpace: "nowrap",
             }}
           >
-            {walletAddress ? (
+            {isJudgeMode ? (
+              <>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: "8px",
+                    height: "8px",
+                    borderRadius: "999px",
+                    background: "#0e8f6a",
+                    display: "inline-block",
+                  }}
+                />
+                <span>Judge Sandbox</span>
+              </>
+            ) : walletAddress ? (
               <>
                 <span
                   aria-hidden="true"

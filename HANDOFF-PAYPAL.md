@@ -8,17 +8,17 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
-- **2026-12-02: `/judge` pre-funded Testnet sandbox route added.** Exported
-  `JUDGE_SANDBOX_OWNER` (`"judge-sandbox"`) and `isJudgeSandbox()` in
-  `web/src/lib/concordium-session.ts`, replaced legacy `web/src/app/judge/page.tsx`
-  with `GET /judge` (`web/src/app/judge/route.ts`) seeding a `0.05 CCD` (`50000`
-  microCCD) `ACTIVE` mandate + `approved_merchants`, issuing the existing
-  `HttpOnly` `earmark_session` cookie, and redirecting `307` to `/`. Guarded
-  `POST /api/concordium/balance` with HTTP `403` for `judge-sandbox`, returned
-  `isJudgeSandbox` from `GET /api/concordium/balance`, unlocked checkout prompts
-  on `/` in Judge Sandbox mode with Fund/Defund disabled, and added a compact
-  `Judge Sandbox Mode · Pre-funded Testnet pool (Fund/Defund disabled)` banner
-  with an `Exit Sandbox` button.
+- **2026-12-02: `/judge` pre-funded Testnet sandbox route upgraded to 50% live
+  Testnet balance cap with Exit Sandbox banner across `/`, `/mandates`, and
+  `/activity`.** Added `getHalfAgentTestnetBalanceMinor()` in
+  `web/src/lib/concordium.ts` (gRPC `getAccountInfo` -> `floor(microCcd / 2)`),
+  updated `GET /judge` (`web/src/app/judge/route.ts`) to seed an `ACTIVE`
+  `judge-sandbox` mandate capped at 50% of the live backend Testnet agent
+  balance (with `approved_merchants` seeded and `HttpOnly` `earmark_session`
+  cookie + `307` redirect to `/`), kept `POST /api/concordium/balance` blocked
+  (`403`) in Judge Sandbox mode, and added the `Judge Sandbox Mode · Pre-funded
+  with 50% of Testnet pool (Fund/Defund disabled)` banner + `Exit Sandbox`
+  control across `/`, `/mandates`, and `/activity`.
 
 - **2026-12-02: Interactive CIS-8004 badge popover and 3-check policy receipt
   strip added.** Added [`ConcordiumAgentBadge`](web/src/components/concordium-settle.tsx)
@@ -9965,6 +9965,23 @@ Checks:
 - Node 22 `stripTypeScriptTypes` syntax check passed on `concordium-session.ts`, `judge/route.ts`, `balance/route.ts`, and `concordium-wallet.ts`.
 - Verified previous commit `700313d` Vercel deployment succeeded (`state: "success"`).
 - `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
+
+### 2026-12-02 — Upgrade `/judge` sandbox to 50% live Testnet balance cap & multi-page Exit Sandbox banner
+
+Request: Cap the `/judge` pre-funded Testnet sandbox mandate at 50% (`floor(balance / 2)`) of the backend Earmark Testnet account's live on-chain balance via `@concordium/web-sdk` gRPC `getAccountInfo`, and show the compact `Judge Sandbox Mode · Pre-funded with 50% of Testnet pool (Fund/Defund disabled)` banner + `Exit Sandbox` button across `/`, `/mandates`, and `/activity`.
+
+Changes:
+- `web/src/lib/concordium.ts`: added `getHalfAgentTestnetBalanceMinor()` querying `createTestnetGrpcClient().getAccountInfo(agentAddress)` -> `floor(microCcdAmount / 2n)` clamped within `earmark_paypal.mandates` `cap_minor` bounds.
+- `web/src/app/judge/route.ts`: updated `GET /judge` to seed the `judge-sandbox` `ACTIVE` mandate using `getHalfAgentTestnetBalanceMinor()` when no active/positive-balance sandbox mandate exists.
+- `web/src/components/paypal-agent-console.tsx`: updated the Judge Sandbox banner copy to `Judge Sandbox Mode · Pre-funded with 50% of Testnet pool (Fund/Defund disabled)`.
+- `web/src/components/public-paypal-pages.tsx`: added `JudgeSandboxBanner` and `Exit Sandbox` (calling `POST /api/auth/logout` and returning to `/`) to both `ConcordiumActivityFeed` and `ConcordiumMandatesView`, displaying `Judge Sandbox` in the wallet pill when active.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks:
+- Node 22 `stripTypeScriptTypes` syntax check passed on `web/src/lib/concordium.ts` and `web/src/app/judge/route.ts`.
+- Verified previous commit `0266af4` Vercel deployment succeeded (`state: "success"`).
+- `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
+
 
 
 

@@ -373,3 +373,23 @@ export async function verifyFinalizedCcdTransfer(params: {
   }
   return { ok: true };
 }
+
+const MAX_MANDATE_CAP_MINOR = 999_999_999_999_999_999n;
+
+export async function getHalfAgentTestnetBalanceMinor(): Promise<string> {
+  const { agentAddress } = getPublicConcordiumAgentInfo();
+  if (!agentAddress || !CONCORDIUM_ADDRESS_REGEX.test(agentAddress)) {
+    throw new Error("MISSING_CONCORDIUM_AGENT_ADDRESS");
+  }
+  const client = createTestnetGrpcClient();
+  const info = await client.getAccountInfo(
+    AccountAddress.fromBase58(agentAddress),
+  );
+  const microCcd = info.accountAmount?.microCcdAmount ?? 0n;
+  const half = microCcd / 2n;
+  if (half <= 0n) {
+    throw new Error("AGENT_TESTNET_BALANCE_INSUFFICIENT");
+  }
+  const capped = half > MAX_MANDATE_CAP_MINOR ? MAX_MANDATE_CAP_MINOR : half;
+  return capped.toString();
+}

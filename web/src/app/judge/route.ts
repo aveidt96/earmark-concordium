@@ -5,6 +5,7 @@ import { CONCORDIUM_ADDRESS_REGEX } from "@x402/concordium";
 import {
   ensureOwnerAddressColumns,
   getDatabaseUrl,
+  getHalfAgentTestnetBalanceMinor,
   getPublicConcordiumAgentInfo,
 } from "../../lib/concordium";
 import {
@@ -15,9 +16,6 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-// 0.05 CCD (50,000 microCCD) pre-funded Testnet sandbox cap.
-const JUDGE_SANDBOX_CAP_MINOR = "50000";
 
 export async function GET(request: Request) {
   let pool: pg.Pool | undefined;
@@ -36,19 +34,20 @@ export async function GET(request: Request) {
     }>(
       `SELECT id::text, status, cap_minor::text, consumed_minor::text
        FROM earmark_paypal.mandates
-       WHERE owner_address = $1
+       WHERE owner_address = $1 AND status = 'ACTIVE'
        ORDER BY created_at DESC
        LIMIT 1`,
       [JUDGE_SANDBOX_OWNER],
     );
 
     const existing = latest.rows[0];
-    const remaining =
-      existing && existing.status === "ACTIVE"
-        ? BigInt(existing.cap_minor) - BigInt(existing.consumed_minor)
-        : 0n;
+    const remaining = existing
+      ? BigInt(existing.cap_minor) - BigInt(existing.consumed_minor)
+      : 0n;
 
-    if (!existing || existing.status !== "ACTIVE" || remaining <= 0n) {
+    if (!existing || remaining <= 0n) {
+      const halfBalanceMinor = await getHalfAgentTestnetBalanceMinor();
+
       await pool.query(
         `UPDATE earmark_paypal.mandates
          SET status = 'CLOSED'
@@ -66,8 +65,8 @@ export async function GET(request: Request) {
           newMandateId,
           JUDGE_SANDBOX_OWNER,
           policyAgentId,
-          JUDGE_SANDBOX_CAP_MINOR,
-          JUDGE_SANDBOX_CAP_MINOR,
+          halfBalanceMinor,
+          halfBalanceMinor,
           new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString(),
           new Date(now).toISOString(),
           JUDGE_SANDBOX_OWNER,

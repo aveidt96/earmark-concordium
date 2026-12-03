@@ -380,8 +380,8 @@ function PurchasingConversation({
             }}
           >
             <span>
-              <strong>Judge Sandbox Mode</strong> · Pre-funded Testnet pool
-              (Fund/Defund disabled)
+              <strong>Judge Sandbox Mode</strong> · Pre-funded with 50% of
+              Testnet pool (Fund/Defund disabled)
             </span>
             <button
               type="button"
