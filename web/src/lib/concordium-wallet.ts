@@ -3,6 +3,7 @@
 export interface ConcordiumBalanceSnapshot {
   ok: boolean;
   authenticated?: boolean;
+  isJudgeSandbox?: boolean;
   ownerAddress?: string | null;
   concordiumAgentId: string;
   agentAddress: string;

@@ -9,7 +9,10 @@ import {
   transferFromAgentAccountMicroCcd,
   verifyFinalizedCcdTransfer,
 } from "../../../../lib/concordium";
-import { getAuthenticatedOwnerAddress } from "../../../../lib/concordium-session";
+import {
+  getAuthenticatedOwnerAddress,
+  isJudgeSandbox,
+} from "../../../../lib/concordium-session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -50,6 +53,7 @@ export async function GET() {
   let pool: pg.Pool | undefined;
   try {
     const ownerAddress = await getAuthenticatedOwnerAddress();
+    const judgeSandbox = isJudgeSandbox(ownerAddress);
     const { concordiumAgentId, agentAddress } = getPublicConcordiumAgentInfo();
 
     let agentBalanceMicroCcd: string | null = null;
@@ -59,7 +63,7 @@ export async function GET() {
         agentAddress && CONCORDIUM_ADDRESS_REGEX.test(agentAddress)
           ? getConcordiumAccountBalanceMicroCcd(agentAddress)
           : Promise.resolve(null),
-        ownerAddress
+        ownerAddress && !judgeSandbox
           ? getConcordiumAccountBalanceMicroCcd(ownerAddress)
           : Promise.resolve(null),
       ]);
@@ -106,6 +110,7 @@ export async function GET() {
       {
         ok: true,
         authenticated: Boolean(ownerAddress),
+        isJudgeSandbox: judgeSandbox,
         ownerAddress,
         concordiumAgentId,
         agentAddress,
@@ -133,6 +138,12 @@ export async function POST(request: Request) {
       return Response.json(
         { error: "UNAUTHORIZED" },
         { status: 401, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (isJudgeSandbox(ownerAddress)) {
+      return Response.json(
+        { error: "Fund and Defund are disabled in Judge Sandbox mode." },
+        { status: 403, headers: { "Cache-Control": "no-store" } },
       );
     }
 

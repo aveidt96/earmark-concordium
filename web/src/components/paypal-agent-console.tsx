@@ -85,6 +85,7 @@ function PurchasingConversation({
   const [audit, setAudit] = useState<ConcordiumAuditSnapshot | null>(null);
   const [balance, setBalance] = useState<EarmarkBalanceSnapshot | null>(null);
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const [judgeSandboxSession, setJudgeSandboxSession] = useState(false);
   const [walletNote, setWalletNote] = useState("");
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
@@ -99,6 +100,7 @@ function PurchasingConversation({
         setWalletAddress(
           snap.authenticated && snap.ownerAddress ? snap.ownerAddress : null,
         );
+        setJudgeSandboxSession(snap.isJudgeSandbox === true);
       }
     });
   }, []);
@@ -156,6 +158,7 @@ function PurchasingConversation({
       }
       setWalletExtensionMissing(false);
       setWalletAddress(res.account);
+      setJudgeSandboxSession(false);
       refreshAudit();
     } finally {
       setWalletBusy(false);
@@ -167,8 +170,10 @@ function PurchasingConversation({
     try {
       await logoutConcordiumSession();
       setWalletAddress(null);
+      setJudgeSandboxSession(false);
       setWalletNote("");
       setWalletExtensionMissing(false);
+      setWalletOpen(false);
       refreshBalance();
     } finally {
       setWalletBusy(false);
@@ -176,7 +181,7 @@ function PurchasingConversation({
   }
 
   async function handleFundEarmark() {
-    if (!walletAddress || !balance?.agentAddress) return;
+    if (judgeSandboxSession || !walletAddress || !balance?.agentAddress) return;
     const addMicro = parseCcdToMicroCcd(allotCcd);
     if (!addMicro) {
       setWalletNote("Enter a positive CCD amount (up to 6 decimals).");
@@ -260,7 +265,7 @@ function PurchasingConversation({
   }
 
   async function handleDefundEarmark() {
-    if (!walletAddress) return;
+    if (judgeSandboxSession || !walletAddress) return;
     const amountMicro = parseCcdToMicroCcd(allotCcd);
     if (!amountMicro) {
       setWalletNote("Enter a positive CCD amount (up to 6 decimals).");
@@ -356,6 +361,48 @@ function PurchasingConversation({
       data-testid="norway-purchasing-conversation"
     >
       <aside className="norway-overview">
+        {publicResearch && judgeSandboxSession && (
+          <div
+            role="status"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "8px 12px",
+              background: "#f3f4f1",
+              border: "1px solid #e4e6e0",
+              borderRadius: "14px",
+              padding: "10px 14px",
+              marginBottom: "14px",
+              fontSize: "13px",
+              color: "#11161c",
+            }}
+          >
+            <span>
+              <strong>Judge Sandbox Mode</strong> · Pre-funded Testnet pool
+              (Fund/Defund disabled)
+            </span>
+            <button
+              type="button"
+              disabled={walletBusy}
+              onClick={() => void handleDisconnectWallet()}
+              style={{
+                background: "#fff",
+                border: "1px solid #d5d8d0",
+                borderRadius: "10px",
+                padding: "5px 11px",
+                fontSize: "12.5px",
+                fontWeight: 500,
+                color: "#11161c",
+                cursor: walletBusy ? "not-allowed" : "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              Exit Sandbox
+            </button>
+          </div>
+        )}
         <header className="norway-page-heading">
           <div style={{ flex: "1 1 auto", minWidth: 0 }}>
             <h1>Agent checkout</h1>
@@ -405,7 +452,21 @@ function PurchasingConversation({
               }}
             >
               <Icon name="wallet" />
-              {walletAddress ? (
+              {judgeSandboxSession ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: "8px",
+                      height: "8px",
+                      borderRadius: "999px",
+                      background: "#0e8f6a",
+                      display: "inline-block",
+                    }}
+                  />
+                  <span>Judge Sandbox</span>
+                </>
+              ) : walletAddress ? (
                 <>
                   <span
                     aria-hidden="true"
@@ -667,7 +728,11 @@ function PurchasingConversation({
                     >
                       <button
                         type="button"
-                        disabled={walletBusy || !balance?.agentAddress}
+                        disabled={
+                          walletBusy ||
+                          judgeSandboxSession ||
+                          !balance?.agentAddress
+                        }
                         onClick={() => void handleFundEarmark()}
                         style={{
                           background: "#0d131a",
@@ -679,18 +744,26 @@ function PurchasingConversation({
                           fontWeight: 500,
                           width: "100%",
                           cursor:
-                            walletBusy || !balance?.agentAddress
+                            walletBusy ||
+                            judgeSandboxSession ||
+                            !balance?.agentAddress
                               ? "not-allowed"
                               : "pointer",
                           opacity:
-                            walletBusy || !balance?.agentAddress ? 0.65 : 1,
+                            walletBusy ||
+                            judgeSandboxSession ||
+                            !balance?.agentAddress
+                              ? 0.55
+                              : 1,
                         }}
                       >
                         {walletBusy ? "Working…" : "Fund Earmark"}
                       </button>
                       <button
                         type="button"
-                        disabled={walletBusy || !canDefund}
+                        disabled={
+                          walletBusy || judgeSandboxSession || !canDefund
+                        }
                         onClick={() => void handleDefundEarmark()}
                         style={{
                           background: "#f3f4f1",
@@ -702,10 +775,13 @@ function PurchasingConversation({
                           fontWeight: 500,
                           width: "100%",
                           cursor:
-                            walletBusy || !canDefund
+                            walletBusy || judgeSandboxSession || !canDefund
                               ? "not-allowed"
                               : "pointer",
-                          opacity: walletBusy || !canDefund ? 0.55 : 1,
+                          opacity:
+                            walletBusy || judgeSandboxSession || !canDefund
+                              ? 0.55
+                              : 1,
                         }}
                       >
                         Defund Earmark
@@ -762,7 +838,7 @@ function PurchasingConversation({
                         cursor: walletBusy ? "not-allowed" : "pointer",
                       }}
                     >
-                      Disconnect
+                      {judgeSandboxSession ? "Exit Sandbox" : "Disconnect"}
                     </button>
                   </div>
                 ) : (

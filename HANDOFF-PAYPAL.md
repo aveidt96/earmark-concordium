@@ -8,6 +8,18 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-02: `/judge` pre-funded Testnet sandbox route added.** Exported
+  `JUDGE_SANDBOX_OWNER` (`"judge-sandbox"`) and `isJudgeSandbox()` in
+  `web/src/lib/concordium-session.ts`, replaced legacy `web/src/app/judge/page.tsx`
+  with `GET /judge` (`web/src/app/judge/route.ts`) seeding a `0.05 CCD` (`50000`
+  microCCD) `ACTIVE` mandate + `approved_merchants`, issuing the existing
+  `HttpOnly` `earmark_session` cookie, and redirecting `307` to `/`. Guarded
+  `POST /api/concordium/balance` with HTTP `403` for `judge-sandbox`, returned
+  `isJudgeSandbox` from `GET /api/concordium/balance`, unlocked checkout prompts
+  on `/` in Judge Sandbox mode with Fund/Defund disabled, and added a compact
+  `Judge Sandbox Mode · Pre-funded Testnet pool (Fund/Defund disabled)` banner
+  with an `Exit Sandbox` button.
+
 - **2026-12-02: Interactive CIS-8004 badge popover and 3-check policy receipt
   strip added.** Added [`ConcordiumAgentBadge`](web/src/components/concordium-settle.tsx)
   (clickable CIS-8004 top-bar badge across `/`, `/mandates`, and `/activity`
@@ -9936,6 +9948,24 @@ Changes:
 Checks:
 - Verified previous commit `d144b72` Vercel deployment succeeded (`state: "success"`).
 - `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
+
+### 2026-12-02 — `/judge` pre-funded Testnet sandbox route
+
+Request: Add a lightweight `GET /judge` route dropping hackathon judges into a pre-funded `0.05 CCD` Testnet sandbox session without Concordium Wallet setup, reusing `earmark_session` and existing `earmark_paypal` tables, blocking Fund/Defund in judge mode, and keeping `/` wallet-gated for normal users.
+
+Changes:
+- `web/src/lib/concordium-session.ts`: exported `JUDGE_SANDBOX_OWNER = "judge-sandbox"` and `isJudgeSandbox()`, and allowed `JUDGE_SANDBOX_OWNER` in `createSessionToken` and `verifySessionToken`.
+- `web/src/app/judge/page.tsx` (deleted) & `web/src/app/judge/route.ts` (new): replaced legacy PayPal demo page with `GET /judge` route handler that ensures `owner_address` columns exist, ensures an `ACTIVE` `0.05 CCD` (`50000` microCCD) mandate + `approved_merchants` row for `judge-sandbox`, sets the `HttpOnly` `SameSite=Lax` `earmark_session` cookie, and redirects `307` to `/`.
+- `web/src/app/api/concordium/balance/route.ts`: returned `isJudgeSandbox` in `GET` (skipping on-chain gRPC user balance lookup for `"judge-sandbox"`), and blocked `POST` (`fund`/`defund`) with HTTP `403` (`"Fund and Defund are disabled in Judge Sandbox mode."`).
+- `web/src/lib/concordium-wallet.ts`: added optional `isJudgeSandbox?: boolean` to `ConcordiumBalanceSnapshot`.
+- `web/src/components/paypal-agent-console.tsx`: unlocked checkout vault prompts when `isJudgeSandbox` is true, kept **Fund Earmark** and **Defund Earmark** disabled, showed `Judge Sandbox` in the wallet pill, and rendered the compact `Judge Sandbox Mode · Pre-funded Testnet pool (Fund/Defund disabled)` banner with an **Exit Sandbox** button calling `/api/auth/logout`.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks:
+- Node 22 `stripTypeScriptTypes` syntax check passed on `concordium-session.ts`, `judge/route.ts`, `balance/route.ts`, and `concordium-wallet.ts`.
+- Verified previous commit `700313d` Vercel deployment succeeded (`state: "success"`).
+- `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
+
 
 
 

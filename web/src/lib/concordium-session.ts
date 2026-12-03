@@ -9,8 +9,19 @@ import { cookies } from "next/headers";
 import { CONCORDIUM_ADDRESS_REGEX } from "@x402/concordium";
 
 export const SESSION_COOKIE_NAME = "earmark_session";
+export const JUDGE_SANDBOX_OWNER = "judge-sandbox";
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+export function isJudgeSandbox(ownerAddress?: string | null): boolean {
+  return ownerAddress === JUDGE_SANDBOX_OWNER;
+}
+
+function isValidSessionOwner(ownerAddress: string): boolean {
+  return (
+    isJudgeSandbox(ownerAddress) || CONCORDIUM_ADDRESS_REGEX.test(ownerAddress)
+  );
+}
 
 function getHmacKey(purpose: "challenge" | "session"): Buffer {
   const raw =
@@ -119,7 +130,7 @@ export function verifyWalletChallengeToken(
 }
 
 export function createSessionToken(ownerAddress: string): string {
-  if (!CONCORDIUM_ADDRESS_REGEX.test(ownerAddress)) {
+  if (!isValidSessionOwner(ownerAddress)) {
     throw new Error("INVALID_CONCORDIUM_ADDRESS");
   }
   const now = Date.now();
@@ -144,7 +155,7 @@ export function verifySessionToken(
   if (
     !payload ||
     typeof payload.ownerAddress !== "string" ||
-    !CONCORDIUM_ADDRESS_REGEX.test(payload.ownerAddress) ||
+    !isValidSessionOwner(payload.ownerAddress) ||
     typeof payload.exp !== "number" ||
     Date.now() > payload.exp
   ) {
