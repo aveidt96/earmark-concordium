@@ -9982,6 +9982,20 @@ Checks:
 - Verified previous commit `0266af4` Vercel deployment succeeded (`state: "success"`).
 - `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
 
+### 2026-12-02 — Remove outdated payment-disabled footer notice and legacy Brand label
+
+Request: Remove the outdated `"Payment execution is disabled."` footer text and replace the leftover `"Earmark PayPal"` footer brand label with `"Earmark"`.
+
+Changes:
+- `web/src/app/layout.tsx`: removed `<span>Payment execution is disabled.</span>` from `.workspace-footer`.
+- `web/src/components/glass.tsx`: updated `<Brand />` alt text and label from `"Earmark PayPal"` to `"Earmark"`.
+- `HANDOFF-PAYPAL.md`: recorded this change.
+
+Checks:
+- Verified previous commit `bdbeee8` Vercel deployment succeeded (`state: "success"`).
+- `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
+
+
 
 
 
