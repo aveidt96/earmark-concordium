@@ -52,10 +52,13 @@ async function loadConcordiumActivity(): Promise<{
         network: string | null;
         concordium_tx_hash: string | null;
         concordium_agent_id: string | null;
+        cap_minor: string;
+        consumed_minor: string;
         created_at: Date;
       }>(
         `SELECT a.id, a.mandate_id, a.merchant_id, a.amount_minor::text,
-                a.state, a.network, a.concordium_tx_hash, a.concordium_agent_id, a.created_at
+                a.state, a.network, a.concordium_tx_hash, a.concordium_agent_id,
+                m.cap_minor::text, m.consumed_minor::text, a.created_at
          FROM earmark_paypal.attempts a
          JOIN earmark_paypal.mandates m ON m.id = a.mandate_id
          WHERE a.concordium_tx_hash IS NOT NULL
@@ -108,6 +111,9 @@ async function loadConcordiumActivity(): Promise<{
         tone: isSucceeded ? "success" : "danger",
         amountMinor: row.amount_minor,
         concordiumAgentId: row.concordium_agent_id || concordiumAgentId,
+        mandateId: row.mandate_id,
+        capMinor: row.cap_minor,
+        consumedMinor: row.consumed_minor,
         merchantId: row.merchant_id,
         network,
         ...(!isSucceeded ? { errorCode: row.state } : {}),

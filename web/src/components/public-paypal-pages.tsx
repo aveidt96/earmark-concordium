@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { downloadArticle12AuditJson } from "../lib/audit-export";
 import {
   authenticateConcordiumWallet,
   fetchConcordiumBalance,
@@ -153,6 +154,9 @@ export interface ConcordiumActivityEvent {
   tone: "success" | "info" | "warning" | "danger";
   amountMinor: string;
   concordiumAgentId: string;
+  mandateId?: string;
+  capMinor?: string;
+  consumedMinor?: string;
   merchantId?: string;
   network?: string;
   errorCode?: string;
@@ -560,15 +564,53 @@ export function ConcordiumActivityFeed({
                     {formatNetworkLabel(event.network)}
                   </span>
                   {event.explorerUrl && event.txHash ? (
-                    <a
-                      href={event.explorerUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="hash"
-                      style={{ fontSize: "13px", fontWeight: 500 }}
-                    >
-                      Tx {shortConcordium(event.txHash, 8, 6)} ↗
-                    </a>
+                    <>
+                      <a
+                        href={event.explorerUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="hash"
+                        style={{ fontSize: "13px", fontWeight: 500 }}
+                      >
+                        Tx {shortConcordium(event.txHash, 8, 6)} ↗
+                      </a>
+                      {event.type === "x402 Settlement" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadArticle12AuditJson({
+                              id: event.id,
+                              mandateId: event.mandateId,
+                              cis8004AgentId: event.concordiumAgentId,
+                              agentAddress,
+                              network: event.network,
+                              merchantId: event.merchantId,
+                              amountMinor: event.amountMinor,
+                              consumedMinor: event.consumedMinor,
+                              capMinor: event.capMinor,
+                              txHash: event.txHash ?? "",
+                              explorerUrl: event.explorerUrl ?? "",
+                              timestamp: event.createdAt,
+                            })
+                          }
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            borderRadius: "999px",
+                            padding: "4px 10px",
+                            fontSize: "11.5px",
+                            fontWeight: 500,
+                            background: "#fff",
+                            border: "1px solid #d5d8d0",
+                            color: "#11161c",
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          Download Audit Log (JSON)
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <span style={{ fontSize: "12px", color: "#5b6470" }}>
                       Allowance ledger

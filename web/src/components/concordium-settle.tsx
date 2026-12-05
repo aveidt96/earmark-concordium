@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { downloadArticle12AuditJson } from "../lib/audit-export";
 import { Badge, Button } from "./glass";
 
 const CANONICAL_EXPLORER_BASE = "https://ccdexplorer.io/testnet";
@@ -9,6 +10,7 @@ export interface ConcordiumSettlementRecord {
   attemptId?: string;
   mandateId?: string;
   merchantId?: string;
+  network?: string;
   txHash: string;
   explorerUrl: string;
   concordiumAgentId: string;
@@ -546,10 +548,54 @@ export function ConcordiumReceiptSummary({
         · <strong>Budget:</strong> {receipt.consumedMinor} / {receipt.capMinor}{" "}
         microCCD
       </p>
-      <ConcordiumPolicyReceiptStrip
-        settled
-        merchantId={receipt.merchantId}
-      />
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "8px",
+        }}
+      >
+        <ConcordiumPolicyReceiptStrip
+          settled
+          merchantId={receipt.merchantId}
+        />
+        <button
+          type="button"
+          onClick={() =>
+            downloadArticle12AuditJson({
+              id: receipt.attemptId,
+              mandateId: receipt.mandateId,
+              cis8004AgentId: receipt.concordiumAgentId,
+              network: receipt.network,
+              merchantId: receipt.merchantId,
+              amountMinor: receipt.amountMinor,
+              consumedMinor: receipt.consumedMinor,
+              capMinor: receipt.capMinor,
+              txHash: receipt.txHash,
+              explorerUrl: receipt.explorerUrl,
+              timestamp: receipt.createdAt,
+            })
+          }
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            borderRadius: "999px",
+            padding: "4px 10px",
+            fontSize: "11.5px",
+            fontWeight: 500,
+            background: "#fff",
+            border: "1px solid #d5d8d0",
+            color: "#11161c",
+            cursor: "pointer",
+            whiteSpace: "nowrap",
+            marginTop: "6px",
+          }}
+        >
+          Download Audit Log (JSON)
+        </button>
+      </div>
     </div>
   );
 }
@@ -588,6 +634,7 @@ export function ConcordiumSettleControl({
       });
       const body = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
+        network?: string;
         txHash?: string;
         explorerUrl?: string;
         concordiumAgentId?: string;
@@ -610,6 +657,7 @@ export function ConcordiumSettleControl({
         ...(body.attemptId ? { attemptId: body.attemptId } : {}),
         ...(body.mandateId ? { mandateId: body.mandateId } : {}),
         ...(body.payTo ? { merchantId: body.payTo } : {}),
+        ...(body.network ? { network: body.network } : {}),
         txHash: body.txHash,
         explorerUrl: body.explorerUrl,
         concordiumAgentId: body.concordiumAgentId ?? "",

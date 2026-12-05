@@ -8,6 +8,16 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-05: One-click EU AI Act (Article 12) JSON audit log export added on
+  `main`.** Added pure read-only `web/src/lib/audit-export.ts`
+  (`buildArticle12AuditBundle` -> `eu-ai-act-article-12-audit-v1` with
+  `metadata`, `identity`, `mandate`, `decisionTrace`, and `settlement`, plus
+  client-side `Blob` download `earmark-audit-<shortId>.json` with zero secret
+  exposure) and wired a compact `Download Audit Log (JSON)` button onto
+  completed payment receipts on `/`, `/judge`, and `/activity` without altering
+  checkout logic, Neon schemas, `/judge` Fund/Defund locks, or `working-end` /
+  `backup/working-end`.
+
 - **2026-12-05: Read-only multichain rails indicator & per-transaction network
   badges (`feat/rails-indicator`).** Added server-only
   `getMultichainRailsStatus()` in `web/src/lib/x402-router.ts` (never exposes
@@ -10059,6 +10069,21 @@ Changes:
 Checks:
 - Node 22 `stripTypeScriptTypes` syntax check passed on `web/src/lib/x402-router.ts` and `web/src/app/api/concordium/settle/route.ts`.
 - `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox; Vercel Preview build on `feat/rails-indicator` verifies full TypeScript typecheck and Next.js build.
+
+### 2026-12-05 — One-click EU AI Act (Article 12) JSON audit log export on `main`
+
+Request: Add a read-only `Download Audit Log (JSON)` button for EU AI Act (Article 12) compliance directly on `main` (across `/`, `/judge`, and `/activity`) without altering checkout logic, Neon schemas, `/judge` Fund/Defund locks, or `working-end` / `backup/working-end`.
+
+Changes:
+- `web/src/lib/audit-export.ts` (new): pure read-only helper formatting completed settlements into `eu-ai-act-article-12-audit-v1` (`metadata`, `identity`, `mandate`, `decisionTrace`, `settlement`) and triggering a client-side `Blob` download (`earmark-audit-<shortId>.json`) with zero private keys or secrets.
+- `web/src/components/concordium-settle.tsx`: added compact `Download Audit Log (JSON)` button to `ConcordiumReceiptSummary` (used on `/` and `/judge`) and preserved `network` on `ConcordiumSettlementRecord`.
+- `web/src/app/activity/page.tsx`, `web/src/components/public-paypal-pages.tsx`: included `mandateId`, `capMinor`, and `consumedMinor` from the existing `mandates` join on `/activity` attempt rows and added the compact `Download Audit Log (JSON)` button next to each completed `x402 Settlement` receipt link.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks:
+- Node 22 `stripTypeScriptTypes` syntax check passed on `web/src/lib/audit-export.ts`.
+- `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox; Vercel Production build on `main` verifies full TypeScript typecheck and Next.js build.
+
 
 
 
