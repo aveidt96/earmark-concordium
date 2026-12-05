@@ -80,6 +80,18 @@ function getOptionalEvmPrivateKey(): `0x${string}` | null {
   return normalized as `0x${string}`;
 }
 
+export interface MultichainRailsStatus {
+  concordium: "Primary";
+  evm: "Active" | "Standby";
+}
+
+export function getMultichainRailsStatus(): MultichainRailsStatus {
+  return {
+    concordium: "Primary",
+    evm: getOptionalEvmPrivateKey() !== null ? "Active" : "Standby",
+  };
+}
+
 export interface MultichainX402Router {
   readonly concordiumEnabled: boolean;
   readonly evmEnabled: boolean;

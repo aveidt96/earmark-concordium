@@ -17,6 +17,7 @@ import { getAuthenticatedOwnerAddress } from "../../../../lib/concordium-session
 import {
   buildMultichainTxUrl,
   createMultichainX402Router,
+  getMultichainRailsStatus,
 } from "../../../../lib/x402-router";
 import {
   PaymentError,
@@ -457,7 +458,13 @@ export async function GET() {
       // Return safe agent identity even if database is unreachable.
     }
     return Response.json(
-      { ok: true, concordiumAgentId, explorerBase, settlements },
+      {
+        ok: true,
+        concordiumAgentId,
+        explorerBase,
+        rails: getMultichainRailsStatus(),
+        settlements,
+      },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } finally {

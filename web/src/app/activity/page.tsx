@@ -11,7 +11,10 @@ import {
   getPublicConcordiumAgentInfo,
 } from "../../lib/concordium";
 import { getAuthenticatedOwnerAddress } from "../../lib/concordium-session";
-import { buildMultichainTxUrl } from "../../lib/x402-router";
+import {
+  buildMultichainTxUrl,
+  getMultichainRailsStatus,
+} from "../../lib/x402-router";
 
 export const metadata: Metadata = {
   title: { absolute: "Live Activity | Earmark" },
@@ -98,6 +101,7 @@ async function loadConcordiumActivity(): Promise<{
         seenTxHashes.add(row.concordium_tx_hash);
       }
       const isSucceeded = row.state === "SUCCEEDED";
+      const network = row.network || "concordium-testnet";
       events.push({
         id: `attempt-${row.id}`,
         type: isSucceeded ? "x402 Settlement" : "Blocked",
@@ -105,13 +109,14 @@ async function loadConcordiumActivity(): Promise<{
         amountMinor: row.amount_minor,
         concordiumAgentId: row.concordium_agent_id || concordiumAgentId,
         merchantId: row.merchant_id,
+        network,
         ...(!isSucceeded ? { errorCode: row.state } : {}),
         ...(row.concordium_tx_hash
           ? {
               txHash: row.concordium_tx_hash,
               explorerUrl: buildMultichainTxUrl(
                 row.concordium_tx_hash,
-                row.network,
+                network,
               ),
             }
           : {}),
@@ -162,6 +167,7 @@ async function loadConcordiumActivity(): Promise<{
         tone: isFund ? "info" : "warning",
         amountMinor,
         concordiumAgentId: agentId,
+        network: "concordium-testnet",
         ...(walletAddress ? { walletAddress } : {}),
         ...(txHash
           ? {
@@ -189,10 +195,12 @@ async function loadConcordiumActivity(): Promise<{
 export default async function Page() {
   const { concordiumAgentId, agentAddress, authenticatedOwnerAddress, events } =
     await loadConcordiumActivity();
+  const rails = getMultichainRailsStatus();
   return (
     <ConcordiumActivityFeed
       concordiumAgentId={concordiumAgentId}
       agentAddress={agentAddress}
+      rails={rails}
       authenticatedOwnerAddress={authenticatedOwnerAddress}
       events={events}
     />

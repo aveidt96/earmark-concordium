@@ -18,8 +18,14 @@ export interface ConcordiumSettlementRecord {
   createdAt?: string;
 }
 
+export interface ConcordiumRailsStatus {
+  concordium: "Primary";
+  evm: "Active" | "Standby";
+}
+
 export interface ConcordiumAuditSnapshot {
   concordiumAgentId: string;
+  rails?: ConcordiumRailsStatus;
   settlements: ConcordiumSettlementRecord[];
 }
 
@@ -48,11 +54,13 @@ function extractConcordiumAccountAddress(
 export function ConcordiumAgentBadge({
   concordiumAgentId,
   agentAddress,
+  rails,
   compactLabel = false,
   className,
 }: {
   concordiumAgentId: string;
   agentAddress?: string | undefined;
+  rails?: ConcordiumRailsStatus | undefined;
   compactLabel?: boolean | undefined;
   className?: string | undefined;
 }) {
@@ -86,6 +94,7 @@ export function ConcordiumAgentBadge({
   const explorerAccountUrl = rawAccountAddress
     ? `${CANONICAL_EXPLORER_BASE}/account/${encodeURIComponent(rawAccountAddress)}`
     : null;
+  const evmStatus = rails?.evm ?? "Standby";
 
   async function handleCopy() {
     if (!displayIdentifier || typeof navigator === "undefined") return;
@@ -284,13 +293,97 @@ export function ConcordiumAgentBadge({
               justifyContent: "space-between",
               fontSize: "12.5px",
               padding: "4px 2px",
-              marginBottom: explorerAccountUrl ? "12px" : "0",
+              marginBottom: "10px",
             }}
           >
             <span style={{ color: "#5b6470" }}>Network</span>
             <strong style={{ fontWeight: 500, color: "#11161c" }}>
               Concordium Testnet
             </strong>
+          </div>
+
+          <div
+            aria-label="Active payment rails"
+            style={{
+              display: "grid",
+              gap: "6px",
+              background: "#f9f9f7",
+              border: "1px solid #e4e6e0",
+              borderRadius: "12px",
+              padding: "9px 11px",
+              marginBottom: explorerAccountUrl ? "12px" : "0",
+              fontSize: "12px",
+            }}
+          >
+            <span
+              style={{
+                fontSize: "10.5px",
+                fontFamily: "var(--font-mono)",
+                letterSpacing: "0.05em",
+                textTransform: "uppercase",
+                color: "#5b6470",
+              }}
+            >
+              Payment Rails
+            </span>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px",
+              }}
+            >
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  color: "#11161c",
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: "7px",
+                    height: "7px",
+                    borderRadius: "999px",
+                    background: "#0e8f6a",
+                    display: "inline-block",
+                  }}
+                />
+                Concordium Testnet · Primary
+              </span>
+            </div>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px",
+              }}
+            >
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  color: evmStatus === "Active" ? "#11161c" : "#5b6470",
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: "7px",
+                    height: "7px",
+                    borderRadius: "999px",
+                    background: evmStatus === "Active" ? "#0e8f6a" : "#9aa3af",
+                    display: "inline-block",
+                  }}
+                />
+                EVM x402 (eip155:*) · {evmStatus}
+              </span>
+            </div>
           </div>
 
           {explorerAccountUrl && (
@@ -421,6 +514,7 @@ export async function fetchConcordiumAudit(): Promise<ConcordiumAuditSnapshot | 
     const data = (await res.json()) as Partial<ConcordiumAuditSnapshot>;
     return {
       concordiumAgentId: data.concordiumAgentId ?? "",
+      ...(data.rails ? { rails: data.rails } : {}),
       settlements: Array.isArray(data.settlements) ? data.settlements : [],
     };
   } catch {

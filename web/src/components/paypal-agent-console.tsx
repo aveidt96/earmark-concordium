@@ -428,6 +428,7 @@ function PurchasingConversation({
             <ConcordiumAgentBadge
               concordiumAgentId={agentIdDisplay}
               agentAddress={balance?.agentAddress}
+              rails={audit?.rails}
               className="concordium-cis-badge"
             />
             <button
