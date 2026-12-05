@@ -10,6 +10,7 @@ import {
   getPublicConcordiumAgentInfo,
 } from "../../lib/concordium";
 import { getAuthenticatedOwnerAddress } from "../../lib/concordium-session";
+import { getMultichainRailsStatus } from "../../lib/x402-router";
 
 export const metadata: Metadata = {
   title: { absolute: "Mandates | Earmark" },
@@ -83,10 +84,12 @@ export default async function Page() {
     authenticatedOwnerAddress,
     mandates,
   } = await loadConcordiumMandates();
+  const rails = getMultichainRailsStatus();
   return (
     <ConcordiumMandatesView
       concordiumAgentId={concordiumAgentId}
       agentAddress={agentAddress}
+      rails={rails}
       authenticatedOwnerAddress={authenticatedOwnerAddress}
       mandates={mandates}
     />

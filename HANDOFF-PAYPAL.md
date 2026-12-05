@@ -8,6 +8,18 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-05: Read-only multichain rails indicator & per-transaction network
+  badges (`feat/rails-indicator`).** Added server-only
+  `getMultichainRailsStatus()` in `web/src/lib/x402-router.ts` (never exposes
+  `EVM_AGENT_PRIVATE_KEY` or `NEXT_PUBLIC_`; returns `concordium: "Primary"` and
+  `evm: "Active" | "Standby"`), surfaced it read-only via `GET /api/concordium/settle`
+  and Server Component props on `/mandates` and `/activity`, rendered a compact
+  `Payment Rails` section (`Concordium Testnet · Primary` and
+  `EVM x402 (eip155:*) · Active|Standby`) inside the `CIS-8004` popover, and
+  added read-only human-readable network pills (`Concordium Testnet`,
+  `Base Sepolia`, `Arbitrum Sepolia`, etc.) next to every `/activity` receipt
+  link.
+
 - **2026-12-05: Multichain x402 router (`feat/multichain-x402`) with rollback
   point `working-end` locked on GitHub.** Tagged `main` (`57c8f22`) with
   annotated tag `working-end` and pushed `backup/working-end` to `origin`.
@@ -10031,6 +10043,23 @@ Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax check passed on `web/src/lib/concordium.ts`, `web/src/lib/x402-router.ts`, and `web/src/app/api/concordium/settle/route.ts`.
 - Verified `@x402/evm` (`ExactEvmScheme`, `toClientEvmSigner`) and `@x402/core/client` (`x402Client`) signatures against `coinbase/x402` via `gh api`.
 - `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox, so `npm install` / `npm run build` could not run locally; Vercel Preview deployment on `feat/multichain-x402` verifies package installation, TypeScript typecheck, and Next.js production build.
+
+### 2026-12-05 — Read-only multichain rails indicator & `/activity` network badges (`feat/rails-indicator`)
+
+Request: On a new branch `feat/rails-indicator` off `main`, add a strictly server-side read-only rails status (`Concordium Testnet · Primary`, `EVM x402 (eip155:*) · Active|Standby` without exposing `EVM_AGENT_PRIVATE_KEY`), render it inside the existing `CIS-8004` popover across `/`, `/mandates`, and `/activity`, and add a compact read-only human-readable network badge pill next to each transaction receipt link on `/activity`. Do NOT auto-merge to `main`.
+
+Changes:
+- `web/src/lib/x402-router.ts`: exported server-only `MultichainRailsStatus` and `getMultichainRailsStatus()` checking `getOptionalEvmPrivateKey() !== null` without exposing secrets.
+- `web/src/app/api/concordium/settle/route.ts`: included `rails: getMultichainRailsStatus()` in `GET /api/concordium/settle`.
+- `web/src/components/concordium-settle.tsx`: added `ConcordiumRailsStatus` type, preserved `rails` in `fetchConcordiumAudit()`, and rendered the compact `Payment Rails` rows (`Concordium Testnet · Primary`, `EVM x402 (eip155:*) · Active|Standby`) inside `ConcordiumAgentBadge`.
+- `web/src/components/paypal-agent-console.tsx`, `web/src/app/mandates/page.tsx`, `web/src/app/activity/page.tsx`: wired `rails` into `ConcordiumAgentBadge` across `/`, `/mandates`, and `/activity`, and passed `network` on `/activity` events.
+- `web/src/components/public-paypal-pages.tsx`: added `formatNetworkLabel()` and rendered a compact read-only network badge pill next to each transaction receipt link in `ConcordiumActivityFeed`.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks:
+- Node 22 `stripTypeScriptTypes` syntax check passed on `web/src/lib/x402-router.ts` and `web/src/app/api/concordium/settle/route.ts`.
+- `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox; Vercel Preview build on `feat/rails-indicator` verifies full TypeScript typecheck and Next.js build.
+
 
 
 

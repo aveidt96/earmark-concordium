@@ -13,6 +13,7 @@ import {
   ConcordiumAgentBadge,
   ConcordiumPolicyReceiptStrip,
   shortConcordium,
+  type ConcordiumRailsStatus,
 } from "./concordium-settle";
 import { Brand, Icon, Panel } from "./glass";
 import { PayPalResearchConsole } from "./paypal-agent-console";
@@ -153,12 +154,35 @@ export interface ConcordiumActivityEvent {
   amountMinor: string;
   concordiumAgentId: string;
   merchantId?: string;
+  network?: string;
   errorCode?: string;
   txHash?: string;
   explorerUrl?: string;
   createdAt: string;
   detail?: string;
   walletAddress?: string;
+}
+
+const NETWORK_LABELS: Record<string, string> = {
+  "concordium-testnet": "Concordium Testnet",
+  "eip155:1": "Ethereum",
+  "eip155:10": "Optimism",
+  "eip155:137": "Polygon",
+  "eip155:8453": "Base",
+  "eip155:84532": "Base Sepolia",
+  "eip155:10143": "Monad Testnet",
+  "eip155:42161": "Arbitrum",
+  "eip155:421614": "Arbitrum Sepolia",
+  "eip155:11155111": "Ethereum Sepolia",
+};
+
+function formatNetworkLabel(network?: string | null): string {
+  if (!network) return "Concordium Testnet";
+  const normalized = network.trim().toLowerCase();
+  if (!normalized || normalized.startsWith("concordium:")) {
+    return "Concordium Testnet";
+  }
+  return NETWORK_LABELS[normalized] ?? network;
 }
 
 function formatActivityTimestamp(iso: string): string {
@@ -221,11 +245,13 @@ function JudgeSandboxBanner({
 export function ConcordiumActivityFeed({
   concordiumAgentId,
   agentAddress,
+  rails,
   authenticatedOwnerAddress,
   events,
 }: {
   concordiumAgentId: string;
   agentAddress?: string | undefined;
+  rails?: ConcordiumRailsStatus | undefined;
   authenticatedOwnerAddress: string | null;
   events: ConcordiumActivityEvent[];
 }) {
@@ -310,6 +336,7 @@ export function ConcordiumActivityFeed({
             <ConcordiumAgentBadge
               concordiumAgentId={concordiumAgentId}
               agentAddress={agentAddress}
+              rails={rails}
               compactLabel
             />
           ) : null}
@@ -507,7 +534,31 @@ export function ConcordiumActivityFeed({
                     />
                   )}
                 </div>
-                <div className="concordium-activity-proof">
+                <div
+                  className="concordium-activity-proof"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "8px",
+                  }}
+                >
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      borderRadius: "999px",
+                      padding: "3px 9px",
+                      fontSize: "11.5px",
+                      fontFamily: "var(--font-mono)",
+                      background: "#fff",
+                      border: "1px solid #e4e6e0",
+                      color: "#5b6470",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {formatNetworkLabel(event.network)}
+                  </span>
                   {event.explorerUrl && event.txHash ? (
                     <a
                       href={event.explorerUrl}
@@ -548,11 +599,13 @@ function formatGroupedMicro(value: string): string {
 export function ConcordiumMandatesView({
   concordiumAgentId,
   agentAddress,
+  rails,
   authenticatedOwnerAddress,
   mandates,
 }: {
   concordiumAgentId: string;
   agentAddress: string;
+  rails?: ConcordiumRailsStatus | undefined;
   authenticatedOwnerAddress: string | null;
   mandates: ConcordiumMandateRow[];
 }) {
@@ -673,6 +726,7 @@ export function ConcordiumMandatesView({
           <ConcordiumAgentBadge
             concordiumAgentId={concordiumAgentId}
             agentAddress={agentAddress}
+            rails={rails}
           />
           <button
             type="button"
