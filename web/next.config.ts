@@ -38,6 +38,7 @@ const nextConfig: NextConfig = {
     "viem",
     "@x402/concordium",
     "@x402/core",
+    "@x402/evm",
     "@concordium/web-sdk",
     "pg",
   ],

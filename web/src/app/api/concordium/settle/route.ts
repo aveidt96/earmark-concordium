@@ -2,13 +2,11 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import {
   decodePaymentRequiredHeader,
+  decodePaymentResponseHeader,
   encodePaymentSignatureHeader,
 } from "@x402/core/http";
-import type { PaymentPayload } from "@x402/core/types";
 import { z } from "zod";
 import {
-  buildConcordiumTxUrl,
-  createConcordiumClientScheme,
   ensureOwnerAddressColumns,
   getConcordiumConfig,
   getDatabaseUrl,
@@ -16,6 +14,10 @@ import {
   type ConcordiumConfig,
 } from "../../../../lib/concordium";
 import { getAuthenticatedOwnerAddress } from "../../../../lib/concordium-session";
+import {
+  buildMultichainTxUrl,
+  createMultichainX402Router,
+} from "../../../../lib/x402-router";
 import {
   PaymentError,
   fingerprint,
@@ -35,6 +37,7 @@ const settleBodySchema = z.strictObject({
   capMinor: minorSchema.optional(),
   perTransactionMinor: minorSchema.optional(),
   allowedMerchants: z.array(z.string().min(1).max(120)).min(1).optional(),
+  merchantUrl: z.string().url().max(2048).optional(),
 });
 
 export async function POST(request: Request) {
@@ -120,12 +123,24 @@ export async function POST(request: Request) {
       parsedBody.data.allowedMerchants ??
       (dbMerchants.length > 0 ? dbMerchants : [config.merchantAddress]);
 
-    // 2. Call /api/merchant/mock-402 to obtain the HTTP 402 PAYMENT-REQUIRED challenge.
-    const mockUrl = new URL(
-      `/api/merchant/mock-402?amount=${encodeURIComponent(amountMinor)}`,
-      request.url,
-    );
-    const challengeRes = await fetch(mockUrl, { cache: "no-store" });
+    // 2. Call merchant endpoint (defaults to /api/merchant/mock-402 on Concordium) for HTTP 402 challenge.
+    let targetUrl: URL;
+    if (parsedBody.data.merchantUrl) {
+      targetUrl = new URL(parsedBody.data.merchantUrl);
+      if (targetUrl.protocol !== "https:") {
+        return Response.json(
+          { error: "MERCHANT_URL_HTTPS_REQUIRED" },
+          { status: 400, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    } else {
+      targetUrl = new URL(
+        `/api/merchant/mock-402?amount=${encodeURIComponent(amountMinor)}`,
+        request.url,
+      );
+    }
+
+    const challengeRes = await fetch(targetUrl, { cache: "no-store" });
     if (challengeRes.status !== 402) {
       return Response.json(
         { error: "EXPECTED_HTTP_402_CHALLENGE", status: challengeRes.status },
@@ -142,13 +157,22 @@ export async function POST(request: Request) {
     }
 
     const paymentRequired = decodePaymentRequiredHeader(paymentRequiredHeader);
-    const requirements = paymentRequired.accepts[0];
-    if (!requirements) {
+    const router = createMultichainX402Router(config);
+
+    let selected: ReturnType<typeof router.selectRequirements>;
+    try {
+      selected = router.selectRequirements(paymentRequired);
+    } catch (selectErr) {
+      const code =
+        selectErr instanceof Error
+          ? selectErr.message
+          : "UNSUPPORTED_X402_NETWORK";
       return Response.json(
-        { error: "MISSING_PAYMENT_REQUIREMENTS" },
-        { status: 502, headers: { "Cache-Control": "no-store" } },
+        { error: code },
+        { status: 400, headers: { "Cache-Control": "no-store" } },
       );
     }
+    const { requirements, adapter } = selected;
 
     // 3. Enforce deterministic spending cap & merchant allowlist against owner_address's active mandate BEFORE signing.
     const now = Date.now();
@@ -173,7 +197,7 @@ export async function POST(request: Request) {
       merchants: allowedMerchants,
     };
 
-    const purchaseKey = `ccd-x402-${randomUUID()}`;
+    const purchaseKey = `x402-${randomUUID()}`;
     const paymentInput: PaymentInput = {
       mandateId: mandate.id,
       purchaseKey,
@@ -193,44 +217,54 @@ export async function POST(request: Request) {
       );
     }
 
-    // 4. Sign with agent key and settle via /api/merchant/mock-402 (sponsor pays fee).
-    const clientScheme = createConcordiumClientScheme(config);
-    const signed = await clientScheme.createPaymentPayload(2, requirements);
-    const paymentPayload: PaymentPayload = {
-      x402Version: 2,
-      resource: paymentRequired.resource,
-      accepted: requirements,
-      payload: signed.payload,
-    };
+    // 4. Sign via multichain x402 router (Concordium primary, optional EVM secondary) and settle.
+    const paymentPayload = await router.signPaymentPayload(
+      paymentRequired,
+      requirements,
+    );
 
-    const settleRes = await fetch(mockUrl, {
+    const settleRes = await fetch(targetUrl, {
       method: "POST",
       cache: "no-store",
       headers: {
         "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(paymentPayload),
       },
     });
-    const settleJson = (await settleRes.json()) as {
+    const settleJson = (await settleRes.json().catch(() => ({}))) as {
       ok?: boolean;
       txHash?: string;
+      transaction?: string;
       explorerUrl?: string;
       error?: string;
       detail?: string;
     };
 
-    if (!settleRes.ok || !settleJson.ok || !settleJson.txHash) {
+    let txHash = settleJson.txHash || settleJson.transaction;
+    const paymentResponseHeader = settleRes.headers.get("payment-response");
+    if (!txHash && paymentResponseHeader) {
+      try {
+        const decoded = decodePaymentResponseHeader(paymentResponseHeader);
+        if (decoded.transaction) {
+          txHash = decoded.transaction;
+        }
+      } catch {
+        // Fall through to status check below.
+      }
+    }
+
+    if (!settleRes.ok || !txHash) {
       return Response.json(
         {
-          error: settleJson.error || "CONCORDIUM_SETTLEMENT_FAILED",
+          error: settleJson.error || "X402_SETTLEMENT_FAILED",
           detail: settleJson.detail,
         },
         { status: 502, headers: { "Cache-Control": "no-store" } },
       );
     }
 
-    const txHash = settleJson.txHash;
+    const network = requirements.network || "concordium-testnet";
     const explorerUrl =
-      settleJson.explorerUrl || buildConcordiumTxUrl(txHash);
+      settleJson.explorerUrl || router.buildExplorerUrl(txHash, network);
     const attempt = newAttempt(paymentInput, mandate, now);
     const fp = fingerprint(paymentInput);
 
@@ -264,8 +298,8 @@ export async function POST(request: Request) {
       );
       await client.query(
         `INSERT INTO earmark_paypal.attempts
-          (id, mandate_id, purchase_key, merchant_id, amount_minor, currency, state, budget_state, order_id, capture_id, create_request_id, capture_request_id, record, concordium_tx_hash, concordium_agent_id, owner_address)
-         VALUES ($1, $2, $3, $4, $5, $6, 'RESERVED', 'RESERVED', NULL, NULL, $7, $8, $9, $10, $11, $12)`,
+          (id, mandate_id, purchase_key, merchant_id, amount_minor, currency, state, budget_state, order_id, capture_id, create_request_id, capture_request_id, record, concordium_tx_hash, concordium_agent_id, owner_address, network)
+         VALUES ($1, $2, $3, $4, $5, $6, 'RESERVED', 'RESERVED', NULL, NULL, $7, $8, $9, $10, $11, $12, $13)`,
         [
           attempt.id,
           mandate.id,
@@ -279,6 +313,7 @@ export async function POST(request: Request) {
           txHash,
           config.agentId,
           ownerAddress,
+          network,
         ],
       );
 
@@ -328,6 +363,8 @@ export async function POST(request: Request) {
     return Response.json(
       {
         ok: true,
+        rail: adapter.rail,
+        network,
         txHash,
         explorerUrl,
         concordiumAgentId: config.agentId,
@@ -366,6 +403,7 @@ export async function GET() {
       capMinor: string;
       state: string;
       budgetState: string;
+      network: string;
       txHash: string;
       explorerUrl: string;
       concordiumAgentId: string;
@@ -373,6 +411,7 @@ export async function GET() {
     }> = [];
     try {
       pool = new pg.Pool({ connectionString: getDatabaseUrl() });
+      await ensureOwnerAddressColumns(pool);
       const res = await pool.query<{
         attempt_id: string;
         mandate_id: string;
@@ -382,12 +421,13 @@ export async function GET() {
         cap_minor: string;
         state: string;
         budget_state: string;
+        network: string | null;
         concordium_tx_hash: string;
         concordium_agent_id: string | null;
         created_at: Date;
       }>(
         `SELECT a.id AS attempt_id, a.mandate_id, a.merchant_id, a.amount_minor::text,
-                a.state, a.budget_state, a.concordium_tx_hash, a.concordium_agent_id,
+                a.state, a.budget_state, a.network, a.concordium_tx_hash, a.concordium_agent_id,
                 a.created_at, m.consumed_minor::text, m.cap_minor::text
          FROM earmark_paypal.attempts a
          JOIN earmark_paypal.mandates m ON m.id = a.mandate_id
@@ -395,20 +435,24 @@ export async function GET() {
          ORDER BY a.created_at DESC
          LIMIT 10`,
       );
-      settlements = res.rows.map((r) => ({
-        attemptId: r.attempt_id,
-        mandateId: r.mandate_id,
-        merchantId: r.merchant_id,
-        amountMinor: r.amount_minor,
-        consumedMinor: r.consumed_minor,
-        capMinor: r.cap_minor,
-        state: r.state,
-        budgetState: r.budget_state,
-        txHash: r.concordium_tx_hash,
-        explorerUrl: buildConcordiumTxUrl(r.concordium_tx_hash),
-        concordiumAgentId: r.concordium_agent_id ?? concordiumAgentId,
-        createdAt: r.created_at.toISOString(),
-      }));
+      settlements = res.rows.map((r) => {
+        const network = r.network || "concordium-testnet";
+        return {
+          attemptId: r.attempt_id,
+          mandateId: r.mandate_id,
+          merchantId: r.merchant_id,
+          amountMinor: r.amount_minor,
+          consumedMinor: r.consumed_minor,
+          capMinor: r.cap_minor,
+          state: r.state,
+          budgetState: r.budget_state,
+          network,
+          txHash: r.concordium_tx_hash,
+          explorerUrl: buildMultichainTxUrl(r.concordium_tx_hash, network),
+          concordiumAgentId: r.concordium_agent_id ?? concordiumAgentId,
+          createdAt: r.created_at.toISOString(),
+        };
+      });
     } catch {
       // Return safe agent identity even if database is unreachable.
     }

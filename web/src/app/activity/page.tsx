@@ -11,6 +11,7 @@ import {
   getPublicConcordiumAgentInfo,
 } from "../../lib/concordium";
 import { getAuthenticatedOwnerAddress } from "../../lib/concordium-session";
+import { buildMultichainTxUrl } from "../../lib/x402-router";
 
 export const metadata: Metadata = {
   title: { absolute: "Live Activity | Earmark" },
@@ -45,12 +46,13 @@ async function loadConcordiumActivity(): Promise<{
         merchant_id: string;
         amount_minor: string;
         state: string;
+        network: string | null;
         concordium_tx_hash: string | null;
         concordium_agent_id: string | null;
         created_at: Date;
       }>(
         `SELECT a.id, a.mandate_id, a.merchant_id, a.amount_minor::text,
-                a.state, a.concordium_tx_hash, a.concordium_agent_id, a.created_at
+                a.state, a.network, a.concordium_tx_hash, a.concordium_agent_id, a.created_at
          FROM earmark_paypal.attempts a
          JOIN earmark_paypal.mandates m ON m.id = a.mandate_id
          WHERE a.concordium_tx_hash IS NOT NULL
@@ -107,7 +109,10 @@ async function loadConcordiumActivity(): Promise<{
         ...(row.concordium_tx_hash
           ? {
               txHash: row.concordium_tx_hash,
-              explorerUrl: buildConcordiumTxUrl(row.concordium_tx_hash),
+              explorerUrl: buildMultichainTxUrl(
+                row.concordium_tx_hash,
+                row.network,
+              ),
             }
           : {}),
         createdAt: row.created_at.toISOString(),

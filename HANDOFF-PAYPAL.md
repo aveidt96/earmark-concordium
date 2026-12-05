@@ -1,12 +1,27 @@
 # Earmark PayPal — active handoff and change log
 
-Last updated: **2026-12-02**
+Last updated: **2026-12-05**
 
 This is the active handoff for Earmark PayPal. The inherited root `HANDOFF` file
 contains original Monad project history. All future changes must be recorded
 here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
+
+- **2026-12-05: Multichain x402 router (`feat/multichain-x402`) with rollback
+  point `working-end` locked on GitHub.** Tagged `main` (`57c8f22`) with
+  annotated tag `working-end` and pushed `backup/working-end` to `origin`.
+  Added `@x402/evm` (`2.32.0`) alongside existing `@x402/concordium` (`2.32.0`),
+  `@x402/core` (`2.32.0`), and `viem` (`2.57.3`), created strictly additive
+  `database/paypal/003_multichain_rail.sql` (`attempts.network TEXT DEFAULT
+  'concordium-testnet'`), built `PaymentAdapter` / `createMultichainX402Router`
+  in `web/src/lib/x402-router.ts` (Concordium primary default rail; optional
+  `ExactEvmScheme` on `eip155:*` via `toClientEvmSigner` when
+  `EVM_AGENT_PRIVATE_KEY` is set, gracefully disabled when unset), routed
+  `POST /api/concordium/settle` through the existing Neon deterministic policy
+  engine before signing, and updated `/activity` and settle receipts to render
+  `ccdexplorer.io/testnet` for Concordium txs and the appropriate block explorer
+  for EVM txs.
 
 - **2026-12-02: `/judge` pre-funded Testnet sandbox route upgraded to 50% live
   Testnet balance cap with Exit Sandbox banner across `/`, `/mandates`, and
@@ -9994,6 +10009,29 @@ Changes:
 Checks:
 - Verified previous commit `bdbeee8` Vercel deployment succeeded (`state: "success"`).
 - `node_modules` is not present in this VM (`registry.npmjs.org` unreachable), so `npm run build --workspace @flint/web` was not run locally; Vercel deployment on `feat/concordium-x402` verifies the build after push.
+
+### 2026-12-05 — Multichain x402 router (`feat/multichain-x402`) with `working-end` rollback point
+
+Request: Lock rollback point `working-end` (annotated tag + `backup/working-end` branch) on `main`, branch `feat/multichain-x402`, add `@x402/evm` alongside existing `@x402/core`, `@x402/concordium`, and `viem`, wrap payment execution behind a `PaymentAdapter` / multichain x402 router keeping Concordium Testnet as primary default rail and registering `ExactEvmScheme` (`eip155:*`) when `EVM_AGENT_PRIVATE_KEY` is set, enforce the Neon deterministic policy engine before signing, add a strictly additive `attempts.network` column, and update `/activity` and receipt explorer URLs for Concordium vs EVM txs. Do NOT auto-merge to `main`.
+
+Rollback checkpoint (pushed to `origin`):
+- `main` HEAD: `57c8f220367af91b88af8d266849fbecb298c696`
+- Annotated tag: `working-end`
+- Backup branch: `backup/working-end`
+
+Changes:
+- `package.json`, `web/package.json`, `web/next.config.ts`: added `@x402/evm` (`2.32.0`) alongside existing `@x402/concordium` (`2.32.0`), `@x402/core` (`2.32.0`), and `viem` (`2.57.3`), and added `@x402/evm` to `serverExternalPackages`.
+- `database/paypal/003_multichain_rail.sql` (new) & `web/src/lib/concordium.ts`: added strictly additive `ALTER TABLE earmark_paypal.attempts ADD COLUMN IF NOT EXISTS network TEXT DEFAULT 'concordium-testnet'` (both as migration file and in cached `ensureOwnerAddressColumns`).
+- `web/src/lib/x402-router.ts` (new): added `PaymentAdapter`, `createMultichainX402Router` (Concordium primary on `CONCORDIUM_TESTNET_CAIP2`; optional `ExactEvmScheme` on `eip155:*` via `toClientEvmSigner(privateKeyToAccount(...))` when `EVM_AGENT_PRIVATE_KEY` is set, gracefully disabled when unset), and `buildMultichainTxUrl` (`ccdexplorer.io/testnet/transaction/<hash>` for Concordium, chain-appropriate block explorers for `eip155:*`).
+- `web/src/app/api/concordium/settle/route.ts`: routed requirement selection and signing through `createMultichainX402Router` strictly after Neon `authorize(...)` policy verification, persisted `network` on `earmark_paypal.attempts`, preserved `/api/merchant/mock-402` default and `/judge` behavior, and returned multichain `explorerUrl`, `rail`, and `network`.
+- `web/src/app/activity/page.tsx`: selected `a.network` on `earmark_paypal.attempts` and built tx links via `buildMultichainTxUrl`.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax check passed on `web/src/lib/concordium.ts`, `web/src/lib/x402-router.ts`, and `web/src/app/api/concordium/settle/route.ts`.
+- Verified `@x402/evm` (`ExactEvmScheme`, `toClientEvmSigner`) and `@x402/core/client` (`x402Client`) signatures against `coinbase/x402` via `gh api`.
+- `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox, so `npm install` / `npm run build` could not run locally; Vercel Preview deployment on `feat/multichain-x402` verifies package installation, TypeScript typecheck, and Next.js production build.
+
 
 
 
