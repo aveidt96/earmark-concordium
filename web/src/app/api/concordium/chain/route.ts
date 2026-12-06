@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getPublicConcordiumAgentInfo } from "../../../../lib/concordium";
 import { getAuthenticatedOwnerAddress } from "../../../../lib/concordium-session";
+import { executeConcordiumSettle } from "../../../../lib/concordium-settle-engine";
 import {
   DUE_DILIGENCE_SAMPLE_PROMPT,
   X402_TOOL_MAP,
@@ -11,7 +12,6 @@ import {
   type X402ToolId,
 } from "../../../../lib/x402-tools";
 import { minorSchema } from "../../../../server/paypal/domain";
-import { POST as settlePost } from "../settle/route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -276,27 +276,22 @@ export async function POST(request: Request) {
       const tool = X402_TOOL_MAP[toolId];
       const stepNumber = index + 1;
 
-      const stepReq = new Request(
-        new URL("/api/concordium/settle", request.url),
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            toolId: tool.id,
-            amountMinor: tool.priceMicroCcd,
-            ...(parsed.data.allowedCategories
-              ? { allowedCategories: parsed.data.allowedCategories }
-              : {}),
-            ...(parsed.data.capMinor ? { capMinor: parsed.data.capMinor } : {}),
-            ...(parsed.data.perTransactionMinor
-              ? { perTransactionMinor: parsed.data.perTransactionMinor }
-              : {}),
-            decisionSummary: `Step ${stepNumber}/${plan.toolIds.length} (${plan.plannerSource}): ${plan.plannerSummary}`,
-          }),
+      const stepRes = await executeConcordiumSettle({
+        ownerAddress,
+        requestUrl: request.url,
+        input: {
+          toolId: tool.id,
+          amountMinor: tool.priceMicroCcd,
+          ...(parsed.data.allowedCategories
+            ? { allowedCategories: parsed.data.allowedCategories }
+            : {}),
+          ...(parsed.data.capMinor ? { capMinor: parsed.data.capMinor } : {}),
+          ...(parsed.data.perTransactionMinor
+            ? { perTransactionMinor: parsed.data.perTransactionMinor }
+            : {}),
+          decisionSummary: `Step ${stepNumber}/${plan.toolIds.length} (${plan.plannerSource}): ${plan.plannerSummary}`,
         },
-      );
-
-      const stepRes = await settlePost(stepReq);
+      });
       const stepJson = (await stepRes.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
