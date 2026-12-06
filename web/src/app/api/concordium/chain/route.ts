@@ -41,7 +41,7 @@ const chainRequestSchema = z.strictObject({
   perTransactionMinor: minorSchema.optional(),
 });
 
-export interface ChainStepReceipt {
+interface ChainStepReceipt {
   stepIndex: number;
   toolId: X402ToolId;
   toolName: string;

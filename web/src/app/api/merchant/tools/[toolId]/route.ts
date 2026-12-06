@@ -22,7 +22,7 @@ const EIP1967_IMPL_SLOT =
   "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 const EXTERNAL_TIMEOUT_MS = 4000;
 
-export interface LiveToolResult {
+interface LiveToolResult {
   toolId: X402ToolId;
   toolName: string;
   category: X402ToolCategory;
@@ -65,7 +65,7 @@ async function fetchMarketPulse(tool: X402ToolDefinition): Promise<LiveToolResul
 
     const sortedChains = chains
       .filter(
-        (c): c is { name: string; tvl: number } =>
+        (c): c is DeFiLlamaChain & { name: string; tvl: number } =>
           typeof c.name === "string" &&
           typeof c.tvl === "number" &&
           Number.isFinite(c.tvl),
@@ -439,7 +439,7 @@ async function fetchRiskSimulation(
   }
 }
 
-export async function runLiveToolFetch(
+async function runLiveToolFetch(
   tool: X402ToolDefinition,
   searchParams: URLSearchParams,
 ): Promise<LiveToolResult> {

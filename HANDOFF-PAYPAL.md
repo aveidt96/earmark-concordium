@@ -10125,8 +10125,9 @@ Changes:
 
 Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax check passed on all 8 added/modified `.ts` files (`x402-tools.ts`, `concordium.ts`, `offer-discovery.ts`, `audit-export.ts`, `server/paypal/offer-discovery.ts`, `api/merchant/tools/[toolId]/route.ts`, `api/concordium/settle/route.ts`, `api/concordium/chain/route.ts`), and local relative import resolution passed across all 14 touched `.ts`/`.tsx` files.
+- Initial push (`2ff34e4`) failed Vercel Preview build (`dpl_CbTFCL6fh7o8dumhQ9i3WbPUFjxq`) because `web/src/app/api/merchant/tools/[toolId]/route.ts` and `web/src/app/api/concordium/chain/route.ts` exported non-HTTP route helpers/interfaces (`runLiveToolFetch`, `LiveToolResult`, `ChainStepReceipt`), which Next.js App Router rejects; unexported all non-HTTP symbols and widened the `DeFiLlamaChain` filter predicate in `tools/[toolId]/route.ts`.
 - `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox (`EAI_AGAIN`), so `npm run build --workspace @flint/web` and `npm run typecheck` could not run locally; Vercel Preview deployment on `feat/multi-category-x402-tools` verifies full TypeScript typecheck and Next.js production build.
-- Next steps: await Vercel Preview status verification on `feat/multi-category-x402-tools`; merge to `main` only upon explicit user approval.
+- Next steps: monitor updated Vercel Preview status on `feat/multi-category-x402-tools`; merge to `main` only upon explicit user approval.
 
 
 
