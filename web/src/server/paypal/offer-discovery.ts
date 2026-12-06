@@ -5,6 +5,7 @@ import type {
   OfferDiscoveryResult,
   PartialSearchSource,
 } from "../../lib/offer-discovery";
+import { X402_TOOLS } from "../../lib/x402-tools";
 import { PaymentError } from "./domain";
 import {
   BRAVE_SEARCH_URL,
@@ -161,6 +162,48 @@ function buildNativeConcordiumX402Offer(
       network: "concordium-testnet",
     },
   };
+}
+
+function buildNativeConcordiumX402Tools(budgetMinor: number): DiscoveredOffer[] {
+  return X402_TOOLS.map((tool) => {
+    const withinBudget = budgetMinor >= Number(tool.priceMicroCcd);
+    return {
+      id: `concordium-x402-${tool.id}`,
+      provider: `Earmark x402 · ${tool.name}`,
+      service: `${tool.description} (${tool.dataSourceLabel})`,
+      priceMinor: tool.priceMicroCcd,
+      currency: "USD",
+      billing: "one-time",
+      availability: "Live on Concordium Testnet",
+      delivery: tool.dataSourceLabel,
+      slaMinutes: 1,
+      paypal: "not-listed",
+      paypalEvidence: null,
+      sources: [],
+      providerVerification: "corroborated",
+      factStatus: "claimed",
+      pricing: {
+        status: "source-matched",
+        period: "one-time",
+        sourceUrl: null,
+      },
+      reviewFit: withinBudget ? "matches" : "needs-evidence",
+      policy: {
+        eligible: false,
+        canonicalVerdict: "CONCORDIUM_X402_READY",
+        reasons: [tool.category],
+      },
+      concordiumX402: {
+        enabled: true,
+        endpoint: tool.endpoint,
+        amountMicroCcd: tool.priceMicroCcd,
+        asset: "CCD",
+        network: "concordium-testnet",
+        toolId: tool.id,
+        category: tool.category,
+      },
+    };
+  });
 }
 
 function errorHttpStatus(error: unknown): number | null {
@@ -390,6 +433,7 @@ export async function discoverOffers(
     officialProviders: verified.offers.length ? [] : providerLinks,
     providerCandidates: [],
     nativeX402Offer: buildNativeConcordiumX402Offer(instruction, budgetMinor),
+    x402Tools: buildNativeConcordiumX402Tools(budgetMinor),
     offers: verified.offers,
     reviewRecommendation: verified.reviewRecommendation,
     summary: verified.offers.length

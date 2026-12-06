@@ -8,6 +8,24 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-05: Rollback checkpoint `working-end-2` locked on `main` (`8b65b46`), and
+  4 multi-category live-data x402 tools + sequential chaining built on
+  `feat/multi-category-x402-tools` (not auto-merged).** Locked `working-end-2`
+  tag and `backup/working-end-2` branch on `origin`, preserved `/api/merchant/mock-402`
+  and `/judge` Fund/Defund locks untouched, added typed catalog
+  `web/src/lib/x402-tools.ts`, `/api/merchant/tools/[toolId]` HTTP 402 routes
+  (`market-pulse` 0.05 CCD via DeFiLlama, `contract-audit` 0.10 CCD via Base RPC
+  `eth_getCode`, `entity-kyb` 0.15 CCD via Concordium Wallet Proxy,
+  `risk-simulation` 0.35 CCD via DeFiLlama TVL + price feeds, all with 4s
+  timeout and structured fallback), sequential `/api/concordium/chain` planner
+  (Gemini function-calling + deterministic fallback) enforcing Neon
+  `authorize()`/`protect_mandate`/`check_ledger` before every step and halting
+  cleanly with `CONCORDIUM_X402_BLOCKED` audit logging on cap/category blocks,
+  added nullable `tool_id`/`category` columns (`database/paypal/004_x402_tools.sql`),
+  added collapsible `Available x402 Tools (4)` console strip + one-click
+  `Run Due Diligence Chain (3 live tools · 0.30 CCD)` + 4-tool cap-block test
+  and Article 12 JSON audit / `/activity` category support.
+
 - **2026-12-05: One-click EU AI Act (Article 12) JSON audit log export added on
   `main`.** Added pure read-only `web/src/lib/audit-export.ts`
   (`buildArticle12AuditBundle` -> `eu-ai-act-article-12-audit-v1` with
@@ -10083,6 +10101,33 @@ Changes:
 Checks:
 - Node 22 `stripTypeScriptTypes` syntax check passed on `web/src/lib/audit-export.ts`.
 - `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox; Vercel Production build on `main` verifies full TypeScript typecheck and Next.js build.
+
+### 2026-12-05 — Lock `working-end-2` and build 4 multi-category live-data x402 tools (`feat/multi-category-x402-tools`)
+
+Request: First lock a new rollback point (`working-end-2` annotated tag + `backup/working-end-2` branch) on the current `main` commit (`8b65b46`), then branch `feat/multi-category-x402-tools` and build 4 multi-category live-data Concordium x402 tools (`market-pulse`, `contract-audit`, `entity-kyb`, `risk-simulation`), sequential Gemini/deterministic tool chaining with per-step Neon deterministic policy enforcement (`authorize`, `protect_mandate`, `check_ledger`), `/activity` category & blocked-audit visibility, EU AI Act Article 12 JSON audit support, and a compact collapsible `Available x402 Tools (4)` strip + one-click sample chain button in the console (`/` and `/judge`). Do NOT merge to `main` automatically; verify Vercel Preview build and preserve `working-end`, `backup/working-end`, `/api/merchant/mock-402`, and `/judge` Fund/Defund locks untouched.
+
+Rollback checkpoint (pushed to `origin`):
+- `main` HEAD: `8b65b462c1f7c12ac7dfedd3c15960b7aecc73ef`
+- Annotated tag: `working-end-2`
+- Backup branch: `backup/working-end-2`
+
+Changes:
+- `database/paypal/004_x402_tools.sql` (new) & `web/src/lib/concordium.ts`: added strictly additive nullable columns `tool_id TEXT` and `category TEXT` to `earmark_paypal.attempts` (both migration SQL and idempotent `ensureOwnerAddressColumns` runtime check), leaving all existing triggers (`protect_mandate`, `protect_attempt`, `check_ledger`) intact.
+- `web/src/lib/x402-tools.ts` (new): typed catalog defining `market-pulse` (`market-data`, `50000` microCCD / `0.05 CCD`), `contract-audit` (`security`, `100000` microCCD / `0.10 CCD`), `entity-kyb` (`compliance`, `150000` microCCD / `0.15 CCD`), and `risk-simulation` (`compute`, `350000` microCCD / `0.35 CCD`), plus sample chain definitions and deterministic instruction parser `selectToolsFromInstruction` / `isX402ChainInstruction`.
+- `web/src/app/api/merchant/tools/[toolId]/route.ts` (new): HTTP 402 merchant endpoint delegating x402 challenge/verification/settlement to `/api/merchant/mock-402` at each tool's catalog microCCD price and, upon HTTP 200 settlement, fetching live keyless public APIs with a 4s `AbortSignal.timeout` and structured fallback (`DeFiLlama` `/v2/chains` + `/tvl/aave`; Base public RPC `eth_getCode` + EIP-1967 storage check; Concordium Wallet Proxy `/v1/accBalance/<address>`; DeFiLlama TVL + `coins.llama.fi` price volatility risk simulation). Preserved `/api/merchant/mock-402` untouched.
+- `web/src/app/api/concordium/settle/route.ts`: extended `settleBodySchema` with optional `toolId`, `category`, `allowedCategories`, `decisionSummary`; routed `toolId` internally to `/api/merchant/tools/[toolId]` with server catalog pricing; recorded `CONCORDIUM_X402_BLOCKED` JSON audit entries in `earmark_paypal.audit` (without touching trigger-protected `attempts`) on policy/category rejection with mandate balance snapshot; persisted `tool_id`, `category`, and `x402Tool` metadata on settled `attempts`; surfaced `toolId` and `category` in `GET /api/concordium/settle`.
+- `web/src/app/api/concordium/chain/route.ts` (new): authenticated `POST` orchestrator (`maxDuration = 60`) using Gemini function calling (`select_x402_tools` via `GEMINI_API_KEY`, 4.5s timeout, falling back cleanly to `selectToolsFromInstruction`), running sequential HTTP 402 settlements per tool through `settle/route.ts` (re-checking Neon mandate balance before every payment), halting cleanly on policy/cap blocks, and returning step-by-step receipts, live fetched payloads, updated remaining balance, and CIS-8004 agent identity.
+- `web/src/lib/offer-discovery.ts`, `web/src/server/paypal/offer-discovery.ts`: extended `ConcordiumX402OfferEndpoint` / `OfferDiscoveryResult` and added `buildNativeConcordiumX402Tools()` registering all 4 tools in discovery output alongside `nativeX402Offer`.
+- `web/src/lib/audit-export.ts`: extended `AuditExportInput` / `Article12AuditBundle` (`toolId`, `category`, `decision`, `reason`, `toolSummary`, `categoryCheck`, `settlement.status`) so settled and policy-blocked tool calls export cleanly under `eu-ai-act-article-12-audit-v1`.
+- `web/src/app/activity/page.tsx`, `web/src/components/public-paypal-pages.tsx`: queried `a.tool_id`, `a.category`, `a.record`, and `CONCORDIUM_X402_BLOCKED` audit rows on `/activity`, rendered category pills alongside network pills, and enabled `Download Audit Log (JSON)` for both settled and policy-blocked tool events.
+- `web/src/components/x402-tools-drawer.tsx` (new), `web/src/components/concordium-settle.tsx`, `web/src/components/offer-discovery.tsx`, `web/src/components/purchasing-chat.tsx`: added the compact collapsible `Available x402 Tools (4)` strip/drawer, one-click `Run Due Diligence Chain (3 live tools · 0.30 CCD)` and `Test 4-Tool Cap Block (0.65 CCD)` controls, smart routing for x402 tool-chain prompts without requiring fiat budget input, live balance/policy sync callbacks (`onSettled`/`onBlocked`), and step-by-step live trace receipts with explorer links, JSON payload inspection, and per-step Article 12 JSON downloads.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax check passed on all 8 added/modified `.ts` files (`x402-tools.ts`, `concordium.ts`, `offer-discovery.ts`, `audit-export.ts`, `server/paypal/offer-discovery.ts`, `api/merchant/tools/[toolId]/route.ts`, `api/concordium/settle/route.ts`, `api/concordium/chain/route.ts`), and local relative import resolution passed across all 14 touched `.ts`/`.tsx` files.
+- `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox (`EAI_AGAIN`), so `npm run build --workspace @flint/web` and `npm run typecheck` could not run locally; Vercel Preview deployment on `feat/multi-category-x402-tools` verifies full TypeScript typecheck and Next.js production build.
+- Next steps: await Vercel Preview status verification on `feat/multi-category-x402-tools`; merge to `main` only upon explicit user approval.
+
 
 
 

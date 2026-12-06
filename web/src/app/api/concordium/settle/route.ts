@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { NextRequest } from "next/server";
 import pg from "pg";
 import {
   decodePaymentRequiredHeader,
@@ -20,6 +21,11 @@ import {
   getMultichainRailsStatus,
 } from "../../../../lib/x402-router";
 import {
+  getX402Tool,
+  type X402ToolDefinition,
+} from "../../../../lib/x402-tools";
+import { GET as toolMerchantGet } from "../../merchant/tools/[toolId]/route";
+import {
   PaymentError,
   fingerprint,
   minorSchema,
@@ -39,6 +45,10 @@ const settleBodySchema = z.strictObject({
   perTransactionMinor: minorSchema.optional(),
   allowedMerchants: z.array(z.string().min(1).max(120)).min(1).optional(),
   merchantUrl: z.string().url().max(2048).optional(),
+  toolId: z.string().min(1).max(64).optional(),
+  category: z.string().min(1).max(64).optional(),
+  allowedCategories: z.array(z.string().min(1).max(64)).min(1).optional(),
+  decisionSummary: z.string().min(1).max(500).optional(),
 });
 
 export async function POST(request: Request) {
@@ -124,9 +134,30 @@ export async function POST(request: Request) {
       parsedBody.data.allowedMerchants ??
       (dbMerchants.length > 0 ? dbMerchants : [config.merchantAddress]);
 
-    // 2. Call merchant endpoint (defaults to /api/merchant/mock-402 on Concordium) for HTTP 402 challenge.
+    // 2. Call merchant endpoint (defaults to /api/merchant/mock-402 on Concordium, or /api/merchant/tools/[toolId] when toolId is specified) for HTTP 402 challenge.
+    let selectedTool: X402ToolDefinition | null = null;
+    if (parsedBody.data.toolId) {
+      selectedTool = getX402Tool(parsedBody.data.toolId);
+      if (!selectedTool) {
+        return Response.json(
+          { error: "UNKNOWN_X402_TOOL", toolId: parsedBody.data.toolId },
+          { status: 400, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    }
+    const effectiveCategory =
+      selectedTool?.category ?? parsedBody.data.category ?? null;
+    const effectiveAmountMinor = selectedTool
+      ? selectedTool.priceMicroCcd
+      : amountMinor;
+
     let targetUrl: URL;
-    if (parsedBody.data.merchantUrl) {
+    if (selectedTool) {
+      targetUrl = new URL(
+        `/api/merchant/tools/${encodeURIComponent(selectedTool.id)}`,
+        request.url,
+      );
+    } else if (parsedBody.data.merchantUrl) {
       targetUrl = new URL(parsedBody.data.merchantUrl);
       if (targetUrl.protocol !== "https:") {
         return Response.json(
@@ -136,12 +167,29 @@ export async function POST(request: Request) {
       }
     } else {
       targetUrl = new URL(
-        `/api/merchant/mock-402?amount=${encodeURIComponent(amountMinor)}`,
+        `/api/merchant/mock-402?amount=${encodeURIComponent(effectiveAmountMinor)}`,
         request.url,
       );
     }
 
-    const challengeRes = await fetch(targetUrl, { cache: "no-store" });
+    const fetchMerchantEndpoint = async (headers?: Record<string, string>) => {
+      if (selectedTool) {
+        const subReq = new NextRequest(targetUrl, {
+          method: "GET",
+          ...(headers ? { headers } : {}),
+        });
+        return toolMerchantGet(subReq, {
+          params: Promise.resolve({ toolId: selectedTool.id }),
+        });
+      }
+      return fetch(targetUrl, {
+        method: "GET",
+        cache: "no-store",
+        ...(headers ? { headers } : {}),
+      });
+    };
+
+    const challengeRes = await fetchMerchantEndpoint();
     if (challengeRes.status !== 402) {
       return Response.json(
         { error: "EXPECTED_HTTP_402_CHALLENGE", status: challengeRes.status },
@@ -207,13 +255,80 @@ export async function POST(request: Request) {
       currency: mandate.currency,
     };
 
+    const recordBlockedAudit = async (reasonCode: string) => {
+      const detail = JSON.stringify({
+        toolId: selectedTool?.id ?? null,
+        toolName: selectedTool?.name ?? null,
+        category: effectiveCategory,
+        amountMinor: requirements.amount,
+        merchantId: requirements.payTo,
+        network: requirements.network,
+        reason: reasonCode,
+        decisionSummary:
+          parsedBody.data.decisionSummary ??
+          `Blocked before x402 signing by deterministic policy (${reasonCode}).`,
+      });
+      await pool
+        .query(
+          `INSERT INTO earmark_paypal.audit (mandate_id, attempt_id, action, detail, owner_address)
+           VALUES ($1, NULL, 'CONCORDIUM_X402_BLOCKED', $2, $3)`,
+          [mandate.id, detail, ownerAddress],
+        )
+        .catch(() => {});
+    };
+
+    const remainingBeforeAttempt = (() => {
+      try {
+        const diff =
+          BigInt(mandate.capMinor) -
+          BigInt(mandate.consumedMinor) -
+          BigInt(mandate.reservedMinor);
+        return (diff > 0n ? diff : 0n).toString();
+      } catch {
+        return "0";
+      }
+    })();
+
+    if (
+      effectiveCategory &&
+      parsedBody.data.allowedCategories &&
+      !parsedBody.data.allowedCategories.includes(effectiveCategory)
+    ) {
+      await recordBlockedAudit("CATEGORY_NOT_ALLOWED");
+      return Response.json(
+        {
+          error: "CATEGORY_NOT_ALLOWED",
+          toolId: selectedTool?.id ?? null,
+          category: effectiveCategory,
+          network: requirements.network,
+          mandateId: mandate.id,
+          amountMinor: requirements.amount,
+          consumedMinor: mandate.consumedMinor,
+          capMinor: mandate.capMinor,
+          remainingMinor: remainingBeforeAttempt,
+        },
+        { status: 403, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     try {
       authorize(actor, mandate, paymentInput, now);
     } catch (err) {
       const code =
         err instanceof PaymentError ? err.code : "SPENDING_POLICY_REJECTED";
+      await recordBlockedAudit(code);
       return Response.json(
-        { error: code },
+        {
+          error: code,
+          toolId: selectedTool?.id ?? null,
+          category: effectiveCategory,
+          network: requirements.network,
+          mandateId: mandate.id,
+          amountMinor: requirements.amount,
+          consumedMinor: mandate.consumedMinor,
+          capMinor: mandate.capMinor,
+          remainingMinor: remainingBeforeAttempt,
+        },
         { status: 403, headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -224,13 +339,23 @@ export async function POST(request: Request) {
       requirements,
     );
 
-    const settleRes = await fetch(targetUrl, {
-      method: "POST",
-      cache: "no-store",
-      headers: {
-        "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(paymentPayload),
-      },
-    });
+    const settleRes = selectedTool
+      ? await toolMerchantGet(
+          new NextRequest(targetUrl, {
+            method: "GET",
+            headers: {
+              "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(paymentPayload),
+            },
+          }),
+          { params: Promise.resolve({ toolId: selectedTool.id }) },
+        )
+      : await fetch(targetUrl, {
+          method: "POST",
+          cache: "no-store",
+          headers: {
+            "PAYMENT-SIGNATURE": encodePaymentSignatureHeader(paymentPayload),
+          },
+        });
     const settleJson = (await settleRes.json().catch(() => ({}))) as {
       ok?: boolean;
       txHash?: string;
@@ -238,6 +363,15 @@ export async function POST(request: Request) {
       explorerUrl?: string;
       error?: string;
       detail?: string;
+      toolId?: string;
+      toolName?: string;
+      category?: string;
+      dataSource?: string;
+      fetchedAt?: string;
+      fallbackUsed?: boolean;
+      fallbackReason?: string;
+      summary?: string;
+      liveData?: Record<string, unknown>;
     };
 
     let txHash = settleJson.txHash || settleJson.transaction;
@@ -297,10 +431,26 @@ export async function POST(request: Request) {
          WHERE id = $1`,
         [mandate.id, requirements.amount],
       );
+      const toolMeta = selectedTool
+        ? {
+            toolId: selectedTool.id,
+            toolName: selectedTool.name,
+            category: selectedTool.category,
+            dataSource: settleJson.dataSource ?? selectedTool.dataSourceLabel,
+            summary: settleJson.summary ?? null,
+            decisionSummary: parsedBody.data.decisionSummary ?? null,
+          }
+        : effectiveCategory
+          ? {
+              category: effectiveCategory,
+              decisionSummary: parsedBody.data.decisionSummary ?? null,
+            }
+          : null;
+
       await client.query(
         `INSERT INTO earmark_paypal.attempts
-          (id, mandate_id, purchase_key, merchant_id, amount_minor, currency, state, budget_state, order_id, capture_id, create_request_id, capture_request_id, record, concordium_tx_hash, concordium_agent_id, owner_address, network)
-         VALUES ($1, $2, $3, $4, $5, $6, 'RESERVED', 'RESERVED', NULL, NULL, $7, $8, $9, $10, $11, $12, $13)`,
+          (id, mandate_id, purchase_key, merchant_id, amount_minor, currency, state, budget_state, order_id, capture_id, create_request_id, capture_request_id, record, concordium_tx_hash, concordium_agent_id, owner_address, network, tool_id, category)
+         VALUES ($1, $2, $3, $4, $5, $6, 'RESERVED', 'RESERVED', NULL, NULL, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
         [
           attempt.id,
           mandate.id,
@@ -310,17 +460,24 @@ export async function POST(request: Request) {
           attempt.currency,
           attempt.createRequestId,
           attempt.captureRequestId,
-          JSON.stringify({ ...attempt, fingerprint: fp }),
+          JSON.stringify({
+            ...attempt,
+            fingerprint: fp,
+            ...(toolMeta ? { x402Tool: toolMeta } : {}),
+          }),
           txHash,
           config.agentId,
           ownerAddress,
           network,
+          selectedTool?.id ?? null,
+          effectiveCategory,
         ],
       );
 
       const settledAttempt = {
         ...attempt,
         fingerprint: fp,
+        ...(toolMeta ? { x402Tool: toolMeta } : {}),
         state: "SUCCEEDED" as const,
         budgetState: "CONSUMED" as const,
         updatedAt: new Date().toISOString(),
@@ -376,6 +533,23 @@ export async function POST(request: Request) {
         capMinor: updatedCapMinor,
         asset: requirements.asset,
         payTo: requirements.payTo,
+        ...(selectedTool
+          ? {
+              toolId: selectedTool.id,
+              toolName: selectedTool.name,
+              dataSource: settleJson.dataSource ?? selectedTool.dataSourceLabel,
+            }
+          : {}),
+        ...(effectiveCategory ? { category: effectiveCategory } : {}),
+        ...(parsedBody.data.decisionSummary
+          ? { decisionSummary: parsedBody.data.decisionSummary }
+          : {}),
+        ...(settleJson.fetchedAt ? { fetchedAt: settleJson.fetchedAt } : {}),
+        ...(typeof settleJson.fallbackUsed === "boolean"
+          ? { fallbackUsed: settleJson.fallbackUsed }
+          : {}),
+        ...(settleJson.summary ? { summary: settleJson.summary } : {}),
+        ...(settleJson.liveData ? { liveData: settleJson.liveData } : {}),
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
@@ -405,6 +579,8 @@ export async function GET() {
       state: string;
       budgetState: string;
       network: string;
+      toolId?: string;
+      category?: string;
       txHash: string;
       explorerUrl: string;
       concordiumAgentId: string;
@@ -423,12 +599,15 @@ export async function GET() {
         state: string;
         budget_state: string;
         network: string | null;
+        tool_id: string | null;
+        category: string | null;
         concordium_tx_hash: string;
         concordium_agent_id: string | null;
         created_at: Date;
       }>(
         `SELECT a.id AS attempt_id, a.mandate_id, a.merchant_id, a.amount_minor::text,
-                a.state, a.budget_state, a.network, a.concordium_tx_hash, a.concordium_agent_id,
+                a.state, a.budget_state, a.network, a.tool_id, a.category,
+                a.concordium_tx_hash, a.concordium_agent_id,
                 a.created_at, m.consumed_minor::text, m.cap_minor::text
          FROM earmark_paypal.attempts a
          JOIN earmark_paypal.mandates m ON m.id = a.mandate_id
@@ -448,6 +627,8 @@ export async function GET() {
           state: r.state,
           budgetState: r.budget_state,
           network,
+          ...(r.tool_id ? { toolId: r.tool_id } : {}),
+          ...(r.category ? { category: r.category } : {}),
           txHash: r.concordium_tx_hash,
           explorerUrl: buildMultichainTxUrl(r.concordium_tx_hash, network),
           concordiumAgentId: r.concordium_agent_id ?? concordiumAgentId,

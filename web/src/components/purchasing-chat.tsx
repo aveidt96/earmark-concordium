@@ -16,6 +16,12 @@ import {
 } from "../lib/offer-discovery";
 import { IncompleteOfferComparison, OfferDiscovery } from "./offer-discovery";
 import { ConcordiumSettleControl } from "./concordium-settle";
+import { isX402ChainInstruction, type X402ToolId } from "../lib/x402-tools";
+import {
+  X402ChainResultView,
+  X402ToolsDrawer,
+  type ChainExecutionResult,
+} from "./x402-tools-drawer";
 
 const judgeErrors: Record<string, string> = {
   JUDGE_UNSUPPORTED_REQUIREMENTS:
@@ -102,6 +108,10 @@ const publicResearchErrors: Record<string, string> = {
     "Describe what you want to buy without private details, credentials, or links.",
   PUBLIC_RESEARCH_ACCESS_REQUIRED:
     "This Preview requires access. Open an authorized Preview or the public Earmark site.",
+  WALLET_AUTH_REQUIRED:
+    "Connect your Concordium Wallet or open /judge sandbox to execute paid x402 tool chains.",
+  CHAIN_EXECUTION_FAILED:
+    "The sequential x402 tool chain could not finish. Check your mandate allowance and try again.",
 };
 
 const syntheticExample = "Find weather data under $5 with a 15 minute SLA.";
@@ -147,9 +157,13 @@ export function PurchasingChat({
   const researching = publicResearch || judgeMode === "discovery";
   const [busy, setBusy] = useState(false);
   const [authenticating, setAuthenticating] = useState(false);
+  const [chaining, setChaining] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<PurchasingChatResult | null>(null);
   const [discovery, setDiscovery] = useState<OfferDiscoveryResult | null>(null);
+  const [chainResult, setChainResult] = useState<ChainExecutionResult | null>(
+    null,
+  );
   const [incompleteComparison, setIncompleteComparison] =
     useState<IncompleteComparison | null>(null);
   const pending = useRef(false);
@@ -187,15 +201,93 @@ export function PurchasingChat({
 
   const inputLocked = publicResearch && walletLocked;
 
+  async function runX402Chain(opts: {
+    instruction: string;
+    toolIds?: X402ToolId[];
+  }) {
+    if (pending.current) return;
+    if (inputLocked) {
+      onRequestConnect?.();
+      return;
+    }
+    pending.current = true;
+    setInstruction(opts.instruction);
+    setSubmitted(opts.instruction);
+    setSubmittedBudget(null);
+    setBusy(true);
+    setChaining(true);
+    setAuthenticating(false);
+    setError("");
+    setResult(null);
+    setDiscovery(null);
+    onDiscovery?.(null);
+    setIncompleteComparison(null);
+    onEvaluation?.(null);
+    setChainResult(null);
+
+    try {
+      const response = await fetch("/api/concordium/chain", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          instruction: opts.instruction,
+          ...(opts.toolIds && opts.toolIds.length > 0
+            ? { toolIds: opts.toolIds }
+            : {}),
+        }),
+      });
+      const body = (await response.json().catch(() => null)) as
+        | (ChainExecutionResult & { error?: string })
+        | null;
+      if (response.status === 401) {
+        onRequestConnect?.();
+        throw new Error("WALLET_AUTH_REQUIRED");
+      }
+      if (!response.ok || !body || !Array.isArray(body.steps)) {
+        throw new Error(
+          typeof body?.error === "string" ? body.error : "CHAIN_EXECUTION_FAILED",
+        );
+      }
+      setChainResult(body);
+      if (body.settledCount > 0) {
+        onSettled?.();
+      }
+      if (body.blockedAtStep && body.blockedReason) {
+        const blockedStep = body.steps[body.blockedAtStep - 1];
+        onBlocked?.(
+          body.blockedReason,
+          blockedStep?.priceMicroCcd ?? "0",
+        );
+      }
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "CHAIN_EXECUTION_FAILED",
+      );
+    } finally {
+      pending.current = false;
+      setBusy(false);
+      setChaining(false);
+    }
+  }
+
   async function submit(login: boolean) {
+    const routeToChain =
+      !login && publicResearch && isX402ChainInstruction(instruction);
+    if (routeToChain) {
+      await runX402Chain({ instruction });
+      return;
+    }
     if (pending.current || inputLocked || (publicResearch && !validBudget))
       return;
     pending.current = true;
     setBusy(true);
     setAuthenticating(login);
+    setChaining(false);
     setError("");
     setResult(null);
     setDiscovery(null);
+    setChainResult(null);
     onDiscovery?.(null);
     setIncompleteComparison(null);
     onEvaluation?.(null);
@@ -500,23 +592,33 @@ export function PurchasingChat({
       {busy && (
         <div className="chat-pending" role="status">
           <strong>
-            {authenticating
-              ? judgeSandbox
-                ? "Authenticating judge…"
-                : "Authenticating owner…"
-              : judgeSandbox && judgeMode === "policy"
-                ? "Evaluating your instruction against synthetic offers and real policy…"
-                : researching
-                  ? "Researching offers…"
-                  : "Comparing eligible synthetic offers with Gemini…"}
+            {chaining
+              ? "Running sequential x402 tool chain…"
+              : authenticating
+                ? judgeSandbox
+                  ? "Authenticating judge…"
+                  : "Authenticating owner…"
+                : judgeSandbox && judgeMode === "policy"
+                  ? "Evaluating your instruction against synthetic offers and real policy…"
+                  : researching
+                    ? "Researching offers…"
+                    : "Comparing eligible synthetic offers with Gemini…"}
           </strong>
-          {researching && !authenticating && (
+          {chaining ? (
             <p className="chat-pending-detail">
-              We search merchants, compare offers, and check payment evidence.
-              {publicResearch
-                ? " Allow up to a minute."
-                : " This often takes 20–30 seconds."}
+              Selecting tools, enforcing Neon mandate limits before every HTTP
+              402 payment, and fetching live API responses.
             </p>
+          ) : (
+            researching &&
+            !authenticating && (
+              <p className="chat-pending-detail">
+                We search merchants, compare offers, and check payment evidence.
+                {publicResearch
+                  ? " Allow up to a minute."
+                  : " This often takes 20–30 seconds."}
+              </p>
+            )
           )}
         </div>
       )}
@@ -545,6 +647,7 @@ export function PurchasingChat({
             )}
           </p>
         )}
+        {chainResult && <X402ChainResultView result={chainResult} />}
         {incompleteComparison && (
           <IncompleteOfferComparison result={incompleteComparison} />
         )}
@@ -708,6 +811,15 @@ export function PurchasingChat({
           )}
         </div>
       )}
+      {publicResearch && (
+        <div style={{ marginBottom: "12px" }}>
+          <X402ToolsDrawer
+            busy={busy}
+            onRunChain={(opts) => void runX402Chain(opts)}
+            onSelectPrompt={(prompt) => setInstruction(prompt)}
+          />
+        </div>
+      )}
       <form
         className="chat-composer"
         onSubmit={(event) => {
@@ -783,7 +895,7 @@ export function PurchasingChat({
               busy ||
               inputLocked ||
               (publicResearch
-                ? !validBudget
+                ? !validBudget && !isX402ChainInstruction(instruction)
                 : !csrf && !(judgeSandbox && judgeMode === "policy")) ||
               !instruction.trim()
             }

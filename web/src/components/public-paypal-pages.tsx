@@ -159,6 +159,10 @@ export interface ConcordiumActivityEvent {
   consumedMinor?: string;
   merchantId?: string;
   network?: string;
+  toolId?: string;
+  category?: string;
+  decisionSummary?: string;
+  toolSummary?: string;
   errorCode?: string;
   txHash?: string;
   explorerUrl?: string;
@@ -547,6 +551,24 @@ export function ConcordiumActivityFeed({
                     gap: "8px",
                   }}
                 >
+                  {event.category ? (
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        borderRadius: "999px",
+                        padding: "3px 9px",
+                        fontSize: "11.5px",
+                        fontFamily: "var(--font-mono)",
+                        background: "#eef4fb",
+                        border: "1px solid #d5e2f2",
+                        color: "#1c4a82",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {event.category}
+                    </span>
+                  ) : null}
                   <span
                     style={{
                       display: "inline-flex",
@@ -564,57 +586,80 @@ export function ConcordiumActivityFeed({
                     {formatNetworkLabel(event.network)}
                   </span>
                   {event.explorerUrl && event.txHash ? (
-                    <>
-                      <a
-                        href={event.explorerUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="hash"
-                        style={{ fontSize: "13px", fontWeight: 500 }}
-                      >
-                        Tx {shortConcordium(event.txHash, 8, 6)} ↗
-                      </a>
-                      {event.type === "x402 Settlement" && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            downloadArticle12AuditJson({
-                              id: event.id,
-                              mandateId: event.mandateId,
-                              cis8004AgentId: event.concordiumAgentId,
-                              agentAddress,
-                              network: event.network,
-                              merchantId: event.merchantId,
-                              amountMinor: event.amountMinor,
-                              consumedMinor: event.consumedMinor,
-                              capMinor: event.capMinor,
-                              txHash: event.txHash ?? "",
-                              explorerUrl: event.explorerUrl ?? "",
-                              timestamp: event.createdAt,
-                            })
-                          }
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            borderRadius: "999px",
-                            padding: "4px 10px",
-                            fontSize: "11.5px",
-                            fontWeight: 500,
-                            background: "#fff",
-                            border: "1px solid #d5d8d0",
-                            color: "#11161c",
-                            cursor: "pointer",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          Download Audit Log (JSON)
-                        </button>
-                      )}
-                    </>
+                    <a
+                      href={event.explorerUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hash"
+                      style={{ fontSize: "13px", fontWeight: 500 }}
+                    >
+                      Tx {shortConcordium(event.txHash, 8, 6)} ↗
+                    </a>
+                  ) : event.type === "Blocked" ? (
+                    <span style={{ fontSize: "12px", color: "#9c2f24" }}>
+                      {event.errorCode ?? "Policy blocked"}
+                    </span>
                   ) : (
                     <span style={{ fontSize: "12px", color: "#5b6470" }}>
                       Allowance ledger
                     </span>
+                  )}
+                  {(event.type === "x402 Settlement" ||
+                    (event.type === "Blocked" &&
+                      (Boolean(event.toolId) ||
+                        Boolean(event.category) ||
+                        Boolean(event.errorCode)))) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadArticle12AuditJson({
+                          id: event.id,
+                          mandateId: event.mandateId,
+                          cis8004AgentId: event.concordiumAgentId,
+                          agentAddress,
+                          network: event.network,
+                          merchantId: event.merchantId,
+                          amountMinor: event.amountMinor,
+                          consumedMinor: event.consumedMinor,
+                          capMinor: event.capMinor,
+                          ...(event.txHash ? { txHash: event.txHash } : {}),
+                          ...(event.explorerUrl
+                            ? { explorerUrl: event.explorerUrl }
+                            : {}),
+                          timestamp: event.createdAt,
+                          ...(event.toolId ? { toolId: event.toolId } : {}),
+                          ...(event.category
+                            ? { category: event.category }
+                            : {}),
+                          decision:
+                            event.type === "Blocked" ? "BLOCKED" : "PASS",
+                          ...(event.errorCode
+                            ? { reason: event.errorCode }
+                            : {}),
+                          ...(event.decisionSummary
+                            ? { decisionSummary: event.decisionSummary }
+                            : {}),
+                          ...(event.toolSummary
+                            ? { toolSummary: event.toolSummary }
+                            : {}),
+                        })
+                      }
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        borderRadius: "999px",
+                        padding: "4px 10px",
+                        fontSize: "11.5px",
+                        fontWeight: 500,
+                        background: "#fff",
+                        border: "1px solid #d5d8d0",
+                        color: "#11161c",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Download Audit Log (JSON)
+                    </button>
                   )}
                 </div>
               </article>

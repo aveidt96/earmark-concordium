@@ -11,6 +11,10 @@ export interface ConcordiumSettlementRecord {
   mandateId?: string;
   merchantId?: string;
   network?: string;
+  toolId?: string;
+  toolName?: string;
+  category?: string;
+  summary?: string;
   txHash: string;
   explorerUrl: string;
   concordiumAgentId: string;
@@ -548,6 +552,12 @@ export function ConcordiumReceiptSummary({
         · <strong>Budget:</strong> {receipt.consumedMinor} / {receipt.capMinor}{" "}
         microCCD
       </p>
+      {receipt.summary ? (
+        <p className="micro" style={{ marginTop: "4px", color: "#232a32" }}>
+          {receipt.category ? `[${receipt.category}] ` : ""}
+          {receipt.summary}
+        </p>
+      ) : null}
       <div
         style={{
           display: "flex",
@@ -576,6 +586,9 @@ export function ConcordiumReceiptSummary({
               txHash: receipt.txHash,
               explorerUrl: receipt.explorerUrl,
               timestamp: receipt.createdAt,
+              ...(receipt.toolId ? { toolId: receipt.toolId } : {}),
+              ...(receipt.category ? { category: receipt.category } : {}),
+              ...(receipt.summary ? { toolSummary: receipt.summary } : {}),
             })
           }
           style={{
@@ -603,11 +616,15 @@ export function ConcordiumReceiptSummary({
 export function ConcordiumSettleControl({
   amountMinor = "1000",
   capMinor = "1000000",
+  toolId,
+  category,
   onSettled,
   onBlocked,
 }: {
   amountMinor?: string;
   capMinor?: string;
+  toolId?: string;
+  category?: string;
   onSettled?: () => void;
   onBlocked?: (errorCode: string, amountMinor: string) => void;
 }) {
@@ -630,7 +647,12 @@ export function ConcordiumSettleControl({
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amountMinor, capMinor }),
+        body: JSON.stringify({
+          amountMinor,
+          capMinor,
+          ...(toolId ? { toolId } : {}),
+          ...(category ? { category } : {}),
+        }),
       });
       const body = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -644,6 +666,10 @@ export function ConcordiumSettleControl({
         amount?: string;
         consumedMinor?: string;
         capMinor?: string;
+        toolId?: string;
+        toolName?: string;
+        category?: string;
+        summary?: string;
         error?: string;
       };
       if (!res.ok || !body.ok || !body.txHash || !body.explorerUrl) {
@@ -658,6 +684,12 @@ export function ConcordiumSettleControl({
         ...(body.mandateId ? { mandateId: body.mandateId } : {}),
         ...(body.payTo ? { merchantId: body.payTo } : {}),
         ...(body.network ? { network: body.network } : {}),
+        ...(body.toolId || toolId ? { toolId: body.toolId ?? toolId } : {}),
+        ...(body.toolName ? { toolName: body.toolName } : {}),
+        ...(body.category || category
+          ? { category: body.category ?? category }
+          : {}),
+        ...(body.summary ? { summary: body.summary } : {}),
         txHash: body.txHash,
         explorerUrl: body.explorerUrl,
         concordiumAgentId: body.concordiumAgentId ?? "",
