@@ -1,12 +1,26 @@
 # Earmark PayPal — active handoff and change log
 
-Last updated: **2026-12-05**
+Last updated: **2026-12-06**
 
 This is the active handoff for Earmark PayPal. The inherited root `HANDOFF` file
 contains original Monad project history. All future changes must be recorded
 here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
+
+- **2026-12-06: Fixed `UNSUPPORTED_X402_NETWORK` mismatch, mandate balance
+  propagation, and chain step counter on `main`.** Root cause: `@x402/concordium`
+  defines `CONCORDIUM_TESTNET_CAIP2 = "ccd:4221332d34e1694168c2a0c0b3fd0f27"`
+  (`ccd:*`), while `isConcordiumNetwork()` in `web/src/lib/x402-router.ts`
+  only matched `"concordium-testnet"` and `"concordium:*"`. Updated
+  `x402-router.ts` (`isConcordiumNetwork`, `normalizeConcordiumNetwork`),
+  `x402-tools.ts`, `x402-tool-merchant.ts`, `concordium-settle-engine.ts`,
+  `api/concordium/chain/route.ts`, and `public-paypal-pages.tsx`
+  (`formatNetworkLabel`) to recognize and normalize `ccd:*` /
+  `ccd:4221332d34e1694168c2a0c0b3fd0f27`, initialized/loaded the active Neon
+  mandate balance (including `judge-sandbox` initialization when absent) before
+  chain execution and on error responses, and fixed `X402ChainResultView` to
+  display `settledCount / totalPlannedSteps`.
 
 - **2026-12-05: 4 multi-category live-data x402 tools + sequential chaining
   squash-merged onto `main` over rollback checkpoint `working-end-2`
@@ -10130,6 +10144,28 @@ Checks and limitations:
 - Squash-merged `feat/multi-category-x402-tools` (`98c3cf6`) onto `main` over `working-end-2` (`577eabc`, pointing to `8b65b46`), leaving `working-end`, `backup/working-end`, `working-end-2`, `backup/working-end-2`, `/api/merchant/mock-402`, and `/judge` Fund/Defund locks intact.
 - `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox (`EAI_AGAIN`), so `npm run build --workspace @flint/web` and `npm run typecheck` could not run locally; Vercel Production deployment on `main` verifies the merged Next.js production build.
 - Next steps: monitor Vercel Production deployment on `main` (`https://earmark-concordium.vercel.app`) until completion.
+
+### 2026-12-06 — Fix `UNSUPPORTED_X402_NETWORK` CAIP-2 mismatch, chain mandate balance, and step counter on `main`
+
+Request: Fix the `UNSUPPORTED_X402_NETWORK` mismatch in the 4-tool x402 chain on `main`, ensure `/api/concordium/chain` reports the true active mandate balance (including `/judge` initialization when absent) instead of `0.00 CCD` on early halt, update `X402ChainResultView` to display `settledCount / totalPlannedSteps`, and verify the Vercel Production deployment without touching `working-end`, `backup/working-end`, `working-end-2`, `backup/working-end-2`, or `/judge` Fund/Defund locks.
+
+Root cause found:
+- `@x402/concordium` defines `CONCORDIUM_TESTNET_CAIP2` as `"ccd:4221332d34e1694168c2a0c0b3fd0f27"` (namespace `ccd:`), which both `mock-402/route.ts` and `x402-tool-merchant.ts` emit in `PaymentRequirements.network`.
+- `isConcordiumNetwork()` in `web/src/lib/x402-router.ts` previously only checked `"concordium-testnet"` and `"concordium:*"`, causing `selectRequirements()` to reject `"ccd:4221332d34e1694168c2a0c0b3fd0f27"` with `UNSUPPORTED_X402_NETWORK` (HTTP 400) before signing, and returning without mandate balance fields so `chain/route.ts` displayed `Remaining: 0.00 CCD`.
+
+Changes:
+- `web/src/lib/x402-router.ts`: updated `isConcordiumNetwork()` to accept `CONCORDIUM_TESTNET_CAIP2` (`ccd:4221332d34e1694168c2a0c0b3fd0f27`), `ccd:*`, and legacy `"concordium-testnet"` / `"concordium:*"` aliases; added `normalizeConcordiumNetwork()` and normalized `requirements.network` before signing via `ExactConcordiumClientScheme`.
+- `web/src/lib/x402-tools.ts` & `web/src/lib/x402-tool-merchant.ts`: exported canonical `CONCORDIUM_TESTNET_NETWORK = "ccd:4221332d34e1694168c2a0c0b3fd0f27"` on `X402_TOOLS` and aligned `entity-kyb` `liveData.network` to `tool.network`.
+- `web/src/lib/concordium-settle-engine.ts`: included `mandateId`, `consumedMinor`, `capMinor`, and `remainingMinor` in all post-mandate-lookup error responses (`400`, `502`) and aligned fallback network to `config.network` (`CONCORDIUM_TESTNET_CAIP2`).
+- `web/src/app/api/concordium/chain/route.ts`: added `loadOrInitializeMandateBalance()` to load the authenticated owner's active Neon mandate (and initialize the 50% balance mandate for `judge-sandbox` when none exists, matching `/judge/route.ts`) before the step loop so `Remaining` always displays the true mandate balance; aligned fallback step network to `CONCORDIUM_TESTNET_NETWORK`.
+- `web/src/components/x402-tools-drawer.tsx`: updated `X402ChainResultView` header counter to `(${result.settledCount}/${totalPlannedSteps} settled)` using `result.plannedTools.length || result.steps.length`.
+- `web/src/components/public-paypal-pages.tsx`: updated `formatNetworkLabel()` to recognize `ccd:*` CAIP-2 identifiers (`Concordium Testnet` / `Concordium Mainnet`).
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax check passed on all modified `.ts` files (`x402-router.ts`, `x402-tools.ts`, `x402-tool-merchant.ts`, `concordium-settle-engine.ts`, `api/concordium/chain/route.ts`).
+- `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox (`EAI_AGAIN`), so local `npm run build` / `typecheck` did not run; Vercel Production deployment on `main` verifies the full TypeScript typecheck and Next.js build.
+
 
 
 

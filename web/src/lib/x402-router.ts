@@ -44,9 +44,22 @@ export function isConcordiumNetwork(network?: string | null): boolean {
   const trimmed = network.trim().toLowerCase();
   return (
     trimmed === "" ||
+    trimmed === CONCORDIUM_TESTNET_CAIP2.toLowerCase() ||
+    trimmed.startsWith("ccd:") ||
     trimmed === "concordium-testnet" ||
     trimmed.startsWith("concordium:")
   );
+}
+
+export function normalizeConcordiumNetwork(
+  network?: string | null,
+): typeof CONCORDIUM_TESTNET_CAIP2 {
+  if (!network) return CONCORDIUM_TESTNET_CAIP2;
+  const trimmed = network.trim();
+  if (trimmed === CONCORDIUM_TESTNET_CAIP2) {
+    return CONCORDIUM_TESTNET_CAIP2;
+  }
+  return CONCORDIUM_TESTNET_CAIP2;
 }
 
 export function isEvmNetwork(network?: string | null): boolean {
@@ -121,14 +134,18 @@ export function createMultichainX402Router(
     enabled: true,
     supportsNetwork: isConcordiumNetwork,
     async createPaymentPayload(paymentRequired, requirements) {
+      const normalizedRequirements: PaymentRequirements = {
+        ...requirements,
+        network: normalizeConcordiumNetwork(requirements.network),
+      };
       const signed = await concordiumScheme.createPaymentPayload(
         paymentRequired.x402Version,
-        requirements,
+        normalizedRequirements,
       );
       return {
         x402Version: paymentRequired.x402Version,
         resource: paymentRequired.resource,
-        accepted: requirements,
+        accepted: normalizedRequirements,
         payload: signed.payload,
       };
     },

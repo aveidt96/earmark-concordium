@@ -286,7 +286,7 @@ async function fetchEntityKyb(
       summary:
         "Concordium agent address missing from environment; CIS-8004 fallback returned.",
       liveData: {
-        network: "concordium-testnet",
+        network: tool.network,
         cis8004AgentId: publicInfo.concordiumAgentId,
         accountAddress: null,
         existsOnChain: false,
@@ -325,7 +325,7 @@ async function fetchEntityKyb(
       fallbackUsed: false,
       summary: `Concordium Wallet Proxy live: account ${accountAddress.slice(0, 10)}… active (#${String(finalized?.accountIndex ?? "?")}, CIS-8004 agent ${publicInfo.concordiumAgentId}).`,
       liveData: {
-        network: "concordium-testnet",
+        network: tool.network,
         source: "wallet-proxy.testnet.concordium.com",
         accountAddress,
         cis8004AgentId: publicInfo.concordiumAgentId,
@@ -350,7 +350,7 @@ async function fetchEntityKyb(
       summary:
         "Concordium Wallet Proxy timed out; structured CIS-8004 fallback KYB status returned cleanly.",
       liveData: {
-        network: "concordium-testnet",
+        network: tool.network,
         accountAddress,
         cis8004AgentId: publicInfo.concordiumAgentId,
         existsOnChain: null,

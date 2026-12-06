@@ -10,11 +10,15 @@ export type X402ToolId =
   | "entity-kyb"
   | "risk-simulation";
 
+export const CONCORDIUM_TESTNET_NETWORK =
+  "ccd:4221332d34e1694168c2a0c0b3fd0f27" as const;
+
 export interface X402ToolDefinition {
   id: X402ToolId;
   name: string;
   category: X402ToolCategory;
   categoryLabel: string;
+  network: typeof CONCORDIUM_TESTNET_NETWORK;
   priceMicroCcd: string;
   priceCcdLabel: string;
   endpoint: `/api/merchant/tools/${X402ToolId}`;
@@ -29,6 +33,7 @@ export const X402_TOOLS: readonly X402ToolDefinition[] = [
     name: "Market Pulse",
     category: "market-data",
     categoryLabel: "market-data",
+    network: CONCORDIUM_TESTNET_NETWORK,
     priceMicroCcd: "50000",
     priceCcdLabel: "0.05 CCD",
     endpoint: "/api/merchant/tools/market-pulse",
@@ -42,6 +47,7 @@ export const X402_TOOLS: readonly X402ToolDefinition[] = [
     name: "Contract Audit",
     category: "security",
     categoryLabel: "security",
+    network: CONCORDIUM_TESTNET_NETWORK,
     priceMicroCcd: "100000",
     priceCcdLabel: "0.10 CCD",
     endpoint: "/api/merchant/tools/contract-audit",
@@ -55,6 +61,7 @@ export const X402_TOOLS: readonly X402ToolDefinition[] = [
     name: "Entity KYB",
     category: "compliance",
     categoryLabel: "compliance",
+    network: CONCORDIUM_TESTNET_NETWORK,
     priceMicroCcd: "150000",
     priceCcdLabel: "0.15 CCD",
     endpoint: "/api/merchant/tools/entity-kyb",
@@ -68,6 +75,7 @@ export const X402_TOOLS: readonly X402ToolDefinition[] = [
     name: "Risk Simulation",
     category: "compute",
     categoryLabel: "compute",
+    network: CONCORDIUM_TESTNET_NETWORK,
     priceMicroCcd: "350000",
     priceCcdLabel: "0.35 CCD",
     endpoint: "/api/merchant/tools/risk-simulation",

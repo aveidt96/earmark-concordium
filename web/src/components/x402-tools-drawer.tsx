@@ -327,6 +327,10 @@ export function X402ChainResultView({
 }) {
   const agentIdForExport =
     concordiumAgentId || result.concordiumAgentId || "concordium-agent";
+  const totalPlannedSteps =
+    result.plannedTools.length > 0
+      ? result.plannedTools.length
+      : result.steps.length;
 
   return (
     <div
@@ -350,7 +354,7 @@ export function X402ChainResultView({
       >
         <div style={{ display: "grid", gap: "2px" }}>
           <strong style={{ fontSize: "13px", color: "#11161c" }}>
-            Sequential x402 Tool Chain ({result.settledCount}/{result.steps.length} settled)
+            Sequential x402 Tool Chain ({result.settledCount}/{totalPlannedSteps} settled)
           </strong>
           <span style={{ fontSize: "11.5px", color: "#5b6470" }}>
             Planner: {result.plannerSource === "gemini" ? "Gemini tool calling" : "Deterministic"} ·{" "}

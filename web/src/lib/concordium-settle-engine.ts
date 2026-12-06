@@ -170,10 +170,36 @@ export async function executeConcordiumSettle({
       });
     };
 
+    const mandateBalance = (() => {
+      try {
+        const diff =
+          BigInt(mandateRow.cap_minor) -
+          BigInt(mandateRow.consumed_minor) -
+          BigInt(mandateRow.reserved_minor);
+        return {
+          mandateId: mandateRow.id,
+          consumedMinor: mandateRow.consumed_minor,
+          capMinor: mandateRow.cap_minor,
+          remainingMinor: (diff > 0n ? diff : 0n).toString(),
+        };
+      } catch {
+        return {
+          mandateId: mandateRow.id,
+          consumedMinor: mandateRow.consumed_minor,
+          capMinor: mandateRow.cap_minor,
+          remainingMinor: "0",
+        };
+      }
+    })();
+
     const challengeRes = await fetchMerchantEndpoint();
     if (challengeRes.status !== 402) {
       return Response.json(
-        { error: "EXPECTED_HTTP_402_CHALLENGE", status: challengeRes.status },
+        {
+          error: "EXPECTED_HTTP_402_CHALLENGE",
+          status: challengeRes.status,
+          ...mandateBalance,
+        },
         { status: 502, headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -181,7 +207,7 @@ export async function executeConcordiumSettle({
     const paymentRequiredHeader = challengeRes.headers.get("payment-required");
     if (!paymentRequiredHeader) {
       return Response.json(
-        { error: "MISSING_PAYMENT_REQUIRED_HEADER" },
+        { error: "MISSING_PAYMENT_REQUIRED_HEADER", ...mandateBalance },
         { status: 502, headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -198,7 +224,7 @@ export async function executeConcordiumSettle({
           ? selectErr.message
           : "UNSUPPORTED_X402_NETWORK";
       return Response.json(
-        { error: code },
+        { error: code, ...mandateBalance },
         { status: 400, headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -373,12 +399,13 @@ export async function executeConcordiumSettle({
         {
           error: settleJson.error || "X402_SETTLEMENT_FAILED",
           detail: settleJson.detail,
+          ...mandateBalance,
         },
         { status: 502, headers: { "Cache-Control": "no-store" } },
       );
     }
 
-    const network = requirements.network || "concordium-testnet";
+    const network = requirements.network || config.network;
     const explorerUrl =
       settleJson.explorerUrl || router.buildExplorerUrl(txHash, network);
     const attempt = newAttempt(paymentInput, mandate, now);

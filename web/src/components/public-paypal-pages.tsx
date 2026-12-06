@@ -187,7 +187,16 @@ const NETWORK_LABELS: Record<string, string> = {
 function formatNetworkLabel(network?: string | null): string {
   if (!network) return "Concordium Testnet";
   const normalized = network.trim().toLowerCase();
-  if (!normalized || normalized.startsWith("concordium:")) {
+  if (
+    !normalized ||
+    normalized === "concordium-testnet" ||
+    normalized.startsWith("concordium:") ||
+    normalized === "ccd:4221332d34e1694168c2a0c0b3fd0f27" ||
+    normalized.startsWith("ccd:")
+  ) {
+    if (normalized === "ccd:9dd9ca4d19e9393877d2c44b70f89acb") {
+      return "Concordium Mainnet";
+    }
     return "Concordium Testnet";
   }
   return NETWORK_LABELS[normalized] ?? network;

@@ -1,8 +1,21 @@
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { CONCORDIUM_ADDRESS_REGEX } from "@x402/concordium";
 import { z } from "zod";
-import { getPublicConcordiumAgentInfo } from "../../../../lib/concordium";
-import { getAuthenticatedOwnerAddress } from "../../../../lib/concordium-session";
+import {
+  ensureOwnerAddressColumns,
+  getDatabaseUrl,
+  getHalfAgentTestnetBalanceMinor,
+  getPublicConcordiumAgentInfo,
+} from "../../../../lib/concordium";
+import {
+  getAuthenticatedOwnerAddress,
+  isJudgeSandbox,
+  JUDGE_SANDBOX_OWNER,
+} from "../../../../lib/concordium-session";
 import { executeConcordiumSettle } from "../../../../lib/concordium-settle-engine";
 import {
+  CONCORDIUM_TESTNET_NETWORK,
   DUE_DILIGENCE_SAMPLE_PROMPT,
   X402_TOOL_MAP,
   X402_TOOLS,
@@ -262,13 +275,93 @@ export async function POST(request: Request) {
       }
     }
 
+    const loadOrInitializeMandateBalance = async (): Promise<{
+      mandateId?: string;
+      capMinor: string;
+      consumedMinor: string;
+    }> => {
+      let pool: pg.Pool | undefined;
+      try {
+        pool = new pg.Pool({ connectionString: getDatabaseUrl() });
+        await ensureOwnerAddressColumns(pool);
+        const existingRes = await pool.query<{
+          id: string;
+          cap_minor: string;
+          consumed_minor: string;
+        }>(
+          `SELECT id::text, cap_minor::text, consumed_minor::text
+           FROM earmark_paypal.mandates
+           WHERE owner_address = $1 AND status = 'ACTIVE'
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [ownerAddress],
+        );
+        const existing = existingRes.rows[0];
+        if (existing) {
+          return {
+            mandateId: existing.id,
+            capMinor: existing.cap_minor,
+            consumedMinor: existing.consumed_minor,
+          };
+        }
+
+        if (isJudgeSandbox(ownerAddress)) {
+          const { agentAddress } = getPublicConcordiumAgentInfo();
+          const policyAgentId = agentAddress || "concordium-agent";
+          const halfBalanceMinor = await getHalfAgentTestnetBalanceMinor();
+          const now = Date.now();
+          const newMandateId = randomUUID();
+          await pool.query(
+            `INSERT INTO earmark_paypal.mandates
+               (id, owner_id, agent_id, currency, cap_minor, per_transaction_minor, reserved_minor, consumed_minor, status, expires_at, created_at, owner_address)
+             VALUES ($1, $2, $3, 'USD', $4, $5, 0, 0, 'ACTIVE', $6, $7, $8)`,
+            [
+              newMandateId,
+              JUDGE_SANDBOX_OWNER,
+              policyAgentId,
+              halfBalanceMinor,
+              halfBalanceMinor,
+              new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString(),
+              new Date(now).toISOString(),
+              JUDGE_SANDBOX_OWNER,
+            ],
+          );
+          const merchantAddress =
+            process.env.CONCORDIUM_MERCHANT_ADDRESS?.trim();
+          if (
+            merchantAddress &&
+            CONCORDIUM_ADDRESS_REGEX.test(merchantAddress)
+          ) {
+            await pool.query(
+              `INSERT INTO earmark_paypal.approved_merchants (mandate_id, merchant_id)
+               VALUES ($1, $2)
+               ON CONFLICT DO NOTHING`,
+              [newMandateId, merchantAddress],
+            );
+          }
+          return {
+            mandateId: newMandateId,
+            capMinor: halfBalanceMinor,
+            consumedMinor: "0",
+          };
+        }
+      } catch {
+        // Non-fatal; individual settlement steps still query Neon authoritatively.
+      } finally {
+        await pool?.end().catch(() => {});
+      }
+      return { capMinor: "0", consumedMinor: "0" };
+    };
+
+    const initialMandate = await loadOrInitializeMandateBalance();
+
     const steps: ChainStepReceipt[] = [];
     let settledCount = 0;
     let blockedAtStep: number | null = null;
     let blockedReason: string | undefined;
-    let lastMandateId: string | undefined;
-    let lastConsumed = "0";
-    let lastCap = "0";
+    let lastMandateId: string | undefined = initialMandate.mandateId;
+    let lastConsumed = initialMandate.consumedMinor;
+    let lastCap = initialMandate.capMinor;
     let totalSpent = 0n;
 
     for (let index = 0; index < plan.toolIds.length; index++) {
@@ -336,7 +429,7 @@ export async function POST(request: Request) {
           ...(stepJson.mandateId ? { mandateId: stepJson.mandateId } : {}),
           ...(stepJson.txHash ? { txHash: stepJson.txHash } : {}),
           ...(stepJson.explorerUrl ? { explorerUrl: stepJson.explorerUrl } : {}),
-          network: stepJson.network ?? "concordium-testnet",
+          network: stepJson.network ?? CONCORDIUM_TESTNET_NETWORK,
           ...(stepJson.rail ? { rail: stepJson.rail } : {}),
           remainingMicroCcd: remaining,
           consumedMicroCcd: consumed,
@@ -372,7 +465,7 @@ export async function POST(request: Request) {
           decision: "BLOCKED",
           reason,
           ...(lastMandateId ? { mandateId: lastMandateId } : {}),
-          network: stepJson.network ?? "concordium-testnet",
+          network: stepJson.network ?? CONCORDIUM_TESTNET_NETWORK,
           remainingMicroCcd: remaining,
           consumedMicroCcd: consumed,
           capMicroCcd: cap,
