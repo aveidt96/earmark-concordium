@@ -50,6 +50,15 @@ async function loadConcordiumActivity(): Promise<{
         amount_minor: string;
         state: string;
         network: string | null;
+        tool_id: string | null;
+        category: string | null;
+        record: {
+          x402Tool?: {
+            toolName?: string;
+            summary?: string | null;
+            decisionSummary?: string | null;
+          };
+        } | null;
         concordium_tx_hash: string | null;
         concordium_agent_id: string | null;
         cap_minor: string;
@@ -57,7 +66,8 @@ async function loadConcordiumActivity(): Promise<{
         created_at: Date;
       }>(
         `SELECT a.id, a.mandate_id, a.merchant_id, a.amount_minor::text,
-                a.state, a.network, a.concordium_tx_hash, a.concordium_agent_id,
+                a.state, a.network, a.tool_id, a.category, a.record,
+                a.concordium_tx_hash, a.concordium_agent_id,
                 m.cap_minor::text, m.consumed_minor::text, a.created_at
          FROM earmark_paypal.attempts a
          JOIN earmark_paypal.mandates m ON m.id = a.mandate_id
@@ -68,33 +78,36 @@ async function loadConcordiumActivity(): Promise<{
          LIMIT 50`,
         [agentAddress],
       ),
-      authenticatedOwnerAddress
-        ? pool.query<{
-            id: string;
-            mandate_id: string | null;
-            action: string;
-            detail: string | null;
-            owner_address: string | null;
-            created_at: Date;
-          }>(
-            `SELECT id::text, mandate_id::text, action, detail, owner_address, created_at
-             FROM earmark_paypal.audit
-             WHERE action IN ('EARMARK_FUNDED', 'EARMARK_DEFUNDED')
-               AND owner_address = $1
-             ORDER BY created_at DESC
-             LIMIT 50`,
-            [authenticatedOwnerAddress],
-          )
-        : Promise.resolve({
-            rows: [] as Array<{
-              id: string;
-              mandate_id: string | null;
-              action: string;
-              detail: string | null;
-              owner_address: string | null;
-              created_at: Date;
-            }>,
-          }),
+      pool.query<{
+        id: string;
+        mandate_id: string | null;
+        action: string;
+        detail: string | null;
+        owner_address: string | null;
+        cap_minor: string | null;
+        consumed_minor: string | null;
+        created_at: Date;
+      }>(
+        `SELECT au.id::text, au.mandate_id::text, au.action, au.detail, au.owner_address,
+                m.cap_minor::text AS cap_minor, m.consumed_minor::text AS consumed_minor,
+                au.created_at
+         FROM earmark_paypal.audit au
+         LEFT JOIN earmark_paypal.mandates m ON m.id = au.mandate_id
+         WHERE (
+           au.action IN ('EARMARK_FUNDED', 'EARMARK_DEFUNDED')
+           AND $1::text IS NOT NULL
+           AND au.owner_address = $1
+         ) OR (
+           au.action = 'CONCORDIUM_X402_BLOCKED'
+           AND (
+             ($1::text IS NOT NULL AND au.owner_address = $1)
+             OR ($1::text IS NULL AND au.owner_address = 'judge-sandbox')
+           )
+         )
+         ORDER BY au.created_at DESC
+         LIMIT 50`,
+        [authenticatedOwnerAddress],
+      ),
     ]);
 
     const seenTxHashes = new Set<string>();
@@ -105,6 +118,8 @@ async function loadConcordiumActivity(): Promise<{
       }
       const isSucceeded = row.state === "SUCCEEDED";
       const network = row.network || "concordium-testnet";
+      const toolMeta = row.record?.x402Tool;
+      const toolLabel = toolMeta?.toolName || row.tool_id;
       events.push({
         id: `attempt-${row.id}`,
         type: isSucceeded ? "x402 Settlement" : "Blocked",
@@ -116,6 +131,12 @@ async function loadConcordiumActivity(): Promise<{
         consumedMinor: row.consumed_minor,
         merchantId: row.merchant_id,
         network,
+        ...(row.tool_id ? { toolId: row.tool_id } : {}),
+        ...(row.category ? { category: row.category } : {}),
+        ...(toolMeta?.decisionSummary
+          ? { decisionSummary: toolMeta.decisionSummary }
+          : {}),
+        ...(toolMeta?.summary ? { toolSummary: toolMeta.summary } : {}),
         ...(!isSucceeded ? { errorCode: row.state } : {}),
         ...(row.concordium_tx_hash
           ? {
@@ -127,7 +148,9 @@ async function loadConcordiumActivity(): Promise<{
             }
           : {}),
         createdAt: row.created_at.toISOString(),
-        detail: `Merchant ${shortId(row.merchant_id, 8, 6)}`,
+        detail: toolLabel
+          ? `${toolLabel} · Merchant ${shortId(row.merchant_id, 8, 6)}`
+          : `Merchant ${shortId(row.merchant_id, 8, 6)}`,
       });
     }
 
@@ -137,6 +160,13 @@ async function loadConcordiumActivity(): Promise<{
         txHash?: unknown;
         concordiumAgentId?: unknown;
         walletAddress?: unknown;
+        toolId?: unknown;
+        toolName?: unknown;
+        category?: unknown;
+        merchantId?: unknown;
+        network?: unknown;
+        reason?: unknown;
+        decisionSummary?: unknown;
       } = {};
       if (row.detail) {
         try {
@@ -145,6 +175,63 @@ async function loadConcordiumActivity(): Promise<{
           // Ignore non-JSON detail text.
         }
       }
+
+      if (row.action === "CONCORDIUM_X402_BLOCKED") {
+        const toolId =
+          typeof parsed.toolId === "string" && parsed.toolId.trim()
+            ? parsed.toolId.trim()
+            : undefined;
+        const toolName =
+          typeof parsed.toolName === "string" && parsed.toolName.trim()
+            ? parsed.toolName.trim()
+            : toolId;
+        const category =
+          typeof parsed.category === "string" && parsed.category.trim()
+            ? parsed.category.trim()
+            : undefined;
+        const reason =
+          typeof parsed.reason === "string" && parsed.reason.trim()
+            ? parsed.reason.trim()
+            : "SPENDING_POLICY_REJECTED";
+        const amountMinor =
+          typeof parsed.amountMinor === "string" &&
+          /^\d+$/.test(parsed.amountMinor)
+            ? parsed.amountMinor
+            : "0";
+        const merchantId =
+          typeof parsed.merchantId === "string" && parsed.merchantId.trim()
+            ? parsed.merchantId.trim()
+            : undefined;
+        const network =
+          typeof parsed.network === "string" && parsed.network.trim()
+            ? parsed.network.trim()
+            : "concordium-testnet";
+        const decisionSummary =
+          typeof parsed.decisionSummary === "string" &&
+          parsed.decisionSummary.trim()
+            ? parsed.decisionSummary.trim()
+            : undefined;
+        events.push({
+          id: `audit-${row.id}`,
+          type: "Blocked",
+          tone: "danger",
+          amountMinor,
+          concordiumAgentId: concordiumAgentId,
+          ...(row.mandate_id ? { mandateId: row.mandate_id } : {}),
+          ...(row.cap_minor ? { capMinor: row.cap_minor } : {}),
+          ...(row.consumed_minor ? { consumedMinor: row.consumed_minor } : {}),
+          ...(merchantId ? { merchantId } : {}),
+          network,
+          errorCode: reason,
+          ...(toolId ? { toolId } : {}),
+          ...(category ? { category } : {}),
+          ...(decisionSummary ? { decisionSummary } : {}),
+          createdAt: row.created_at.toISOString(),
+          detail: toolName ? `${toolName} · ${reason}` : reason,
+        });
+        continue;
+      }
+
       const amountMinor =
         typeof parsed.amountMinor === "string" &&
         /^\d+$/.test(parsed.amountMinor)

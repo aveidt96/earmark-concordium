@@ -286,6 +286,12 @@ export function ensureOwnerAddressColumns(pool: pg.Pool): Promise<void> {
         `ALTER TABLE earmark_paypal.attempts ADD COLUMN IF NOT EXISTS network TEXT DEFAULT 'concordium-testnet'`,
       );
       await pool.query(
+        `ALTER TABLE earmark_paypal.attempts ADD COLUMN IF NOT EXISTS tool_id TEXT`,
+      );
+      await pool.query(
+        `ALTER TABLE earmark_paypal.attempts ADD COLUMN IF NOT EXISTS category TEXT`,
+      );
+      await pool.query(
         `ALTER TABLE earmark_paypal.audit ADD COLUMN IF NOT EXISTS owner_address TEXT`,
       );
       await pool.query(

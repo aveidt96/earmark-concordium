@@ -207,10 +207,12 @@ export interface DiscoveredOfficialProvider {
 }
 export type ConcordiumX402OfferEndpoint = {
   enabled: true;
-  endpoint: "/api/merchant/mock-402";
+  endpoint: "/api/merchant/mock-402" | `/api/merchant/tools/${string}`;
   amountMicroCcd: string;
   asset: "CCD";
   network: "concordium-testnet";
+  toolId?: string | undefined;
+  category?: string | undefined;
 };
 
 export interface DiscoveredOffer {
@@ -253,6 +255,7 @@ export interface OfferDiscoveryResult {
   /** Relevant research links without independently corroborated identity. */
   providerCandidates?: DiscoveredOfficialProvider[];
   nativeX402Offer?: DiscoveredOffer;
+  x402Tools?: DiscoveredOffer[];
   offers: DiscoveredOffer[];
   /** Index into offers for human review only. Never an authorized proposal. */
   reviewRecommendation: number | null;

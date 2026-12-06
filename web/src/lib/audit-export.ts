@@ -10,10 +10,15 @@ export interface AuditExportInput {
   amountMinor: string;
   consumedMinor?: string | undefined;
   capMinor?: string | undefined;
-  txHash: string;
-  explorerUrl: string;
+  txHash?: string | undefined;
+  explorerUrl?: string | undefined;
   timestamp?: string | undefined;
   decisionSummary?: string | undefined;
+  toolId?: string | undefined;
+  category?: string | undefined;
+  decision?: "PASS" | "BLOCKED" | undefined;
+  reason?: string | undefined;
+  toolSummary?: string | undefined;
 }
 
 export interface Article12AuditBundle {
@@ -41,21 +46,26 @@ export interface Article12AuditBundle {
   decisionTrace: {
     discoverySummary: string;
     policyEngine: "Neon PostgreSQL deterministic policy engine";
-    decision: "PASS";
-    reason: "ALL_POLICY_CHECKS_PASSED";
+    decision: "PASS" | "BLOCKED";
+    reason: string;
+    toolId: string | null;
+    category: string | null;
+    toolSummary: string | null;
     checks: {
-      capCheck: "PASS";
-      merchantCheck: "ALLOWLISTED";
+      capCheck: "PASS" | "BLOCKED";
+      merchantCheck: "ALLOWLISTED" | "BLOCKED";
+      categoryCheck: "ALLOWLISTED" | "BLOCKED";
       gasSponsorship: "0 CCD user gas (feePayer)";
     };
   };
   settlement: {
     protocol: "x402";
-    txHash: string;
+    status: "SETTLED" | "BLOCKED_BEFORE_SETTLEMENT";
+    txHash: string | null;
     amountMinor: string;
     unit: "microCCD";
     timestamp: string;
-    explorerUrl: string;
+    explorerUrl: string | null;
   };
 }
 
@@ -95,6 +105,13 @@ export function buildArticle12AuditBundle(
   const registryUrl = rawAddress
     ? `${CANONICAL_CONCORDIUM_EXPLORER}/account/${encodeURIComponent(rawAddress)}`
     : null;
+  const decision: "PASS" | "BLOCKED" = input.decision ?? "PASS";
+  const reason =
+    input.reason ||
+    (decision === "BLOCKED"
+      ? "SPENDING_POLICY_REJECTED"
+      : "ALL_POLICY_CHECKS_PASSED");
+  const isBlocked = decision === "BLOCKED";
 
   return {
     metadata: {
@@ -128,21 +145,34 @@ export function buildArticle12AuditBundle(
         input.decisionSummary ||
         "Merchant offer evaluated and matched against active Earmark spending mandate.",
       policyEngine: "Neon PostgreSQL deterministic policy engine",
-      decision: "PASS",
-      reason: "ALL_POLICY_CHECKS_PASSED",
+      decision,
+      reason,
+      toolId: input.toolId ?? null,
+      category: input.category ?? null,
+      toolSummary: input.toolSummary ?? null,
       checks: {
-        capCheck: "PASS",
-        merchantCheck: "ALLOWLISTED",
+        capCheck:
+          isBlocked &&
+          (reason.includes("BUDGET") || reason.includes("LIMIT") || reason.includes("CAP"))
+            ? "BLOCKED"
+            : isBlocked && !reason.includes("MERCHANT") && !reason.includes("CATEGORY")
+              ? "BLOCKED"
+              : "PASS",
+        merchantCheck:
+          isBlocked && reason.includes("MERCHANT") ? "BLOCKED" : "ALLOWLISTED",
+        categoryCheck:
+          isBlocked && reason.includes("CATEGORY") ? "BLOCKED" : "ALLOWLISTED",
         gasSponsorship: "0 CCD user gas (feePayer)",
       },
     },
     settlement: {
       protocol: "x402",
-      txHash: input.txHash,
+      status: isBlocked ? "BLOCKED_BEFORE_SETTLEMENT" : "SETTLED",
+      txHash: input.txHash?.trim() ? input.txHash : null,
       amountMinor: input.amountMinor,
       unit: "microCCD",
       timestamp: input.timestamp || new Date().toISOString(),
-      explorerUrl: input.explorerUrl,
+      explorerUrl: input.explorerUrl?.trim() ? input.explorerUrl : null,
     },
   };
 }
@@ -153,9 +183,9 @@ export function downloadArticle12AuditJson(input: AuditExportInput): void {
   const json = JSON.stringify(bundle, null, 2);
   const blob = new Blob([json], { type: "application/json;charset=utf-8" });
   const objectUrl = URL.createObjectURL(blob);
-  const shortId = (input.id || input.txHash)
+  const shortId = (input.id || input.txHash || input.toolId || "receipt")
     .replace(/[^a-zA-Z0-9_-]/g, "")
-    .slice(0, 10);
+    .slice(0, 14);
   try {
     const link = document.createElement("a");
     link.href = objectUrl;

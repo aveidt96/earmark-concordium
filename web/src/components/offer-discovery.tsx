@@ -164,8 +164,12 @@ export function OfferDiscovery({
     });
   }, []);
 
+  const nativeToolOffers = result.x402Tools ?? [];
+  const x402Offset =
+    (result.nativeX402Offer ? 1 : 0) + nativeToolOffers.length;
   const displayedOffers = [
     ...(result.nativeX402Offer ? [result.nativeX402Offer] : []),
+    ...nativeToolOffers,
     ...result.offers,
   ];
   const offerDomains = new Set(
@@ -425,6 +429,9 @@ export function OfferDiscovery({
                   {x402Ready ? (
                     <>
                       <Badge tone="success">Concordium x402 Ready</Badge>
+                      {offer.concordiumX402?.category && (
+                        <Badge tone="info">{offer.concordiumX402.category}</Badge>
+                      )}
                       {concordiumAgentId && (
                         <Badge tone="info">
                           CIS-8004 · {shortConcordium(concordiumAgentId, 8, 6)}
@@ -448,8 +455,7 @@ export function OfferDiscovery({
                 <p>Provider identity unverified · source claims only</p>
               )}
               {!x402Ready &&
-                result.reviewRecommendation ===
-                  (result.nativeX402Offer ? index - 1 : index) && (
+                result.reviewRecommendation === index - x402Offset && (
                   <p className="offer-research-recommendation">
                     Recommended for review
                   </p>
@@ -611,6 +617,12 @@ export function OfferDiscovery({
               {x402Ready && offer.concordiumX402 ? (
                 <ConcordiumSettleControl
                   amountMinor={offer.concordiumX402.amountMicroCcd}
+                  {...(offer.concordiumX402.toolId
+                    ? { toolId: offer.concordiumX402.toolId }
+                    : {})}
+                  {...(offer.concordiumX402.category
+                    ? { category: offer.concordiumX402.category }
+                    : {})}
                   {...(onSettled ? { onSettled } : {})}
                   {...(onBlocked ? { onBlocked } : {})}
                 />
