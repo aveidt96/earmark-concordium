@@ -10166,6 +10166,18 @@ Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax check passed on all modified `.ts` files (`x402-router.ts`, `x402-tools.ts`, `x402-tool-merchant.ts`, `concordium-settle-engine.ts`, `api/concordium/chain/route.ts`).
 - `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox (`EAI_AGAIN`), so local `npm run build` / `typecheck` did not run; Vercel Production deployment on `main` verifies the full TypeScript typecheck and Next.js build.
 
+### 2026-12-06 — Refresh `README.md` on `main` for judge walkthrough, 4-tool x402 catalog, Article 12 export, and Path to Mainnet Production
+
+Request: Update `README.md` on `main` to feature the live `/judge` sandbox, `/activity`, YouTube demo link, 60-Second Judge Walkthrough, Why Earmark Stands Out, 4 multi-category live-data x402 tool catalog table, EU AI Act Article 12 JSON audit export, self-hosted multichain x402 router, and Path to Mainnet Production while harmonizing existing CIS-8004, Neon schema, environment variables, and local setup sections and avoiding em dashes (`—`). Do not touch application code, database migrations, or rollback refs.
+
+Changes:
+- `README.md`: refreshed documentation with live links, 60-Second Judge Walkthrough, Why Earmark Stands Out, Live Multi-Category x402 Tool Catalog table, Path to Mainnet Production, harmonized architecture/end-to-end flow, server-only environment variable reference (names/placeholders only), Neon migration order (`001` through `004`), and local run instructions.
+- `HANDOFF-PAYPAL.md`: recorded this documentation-only session.
+
+Checks:
+- Verified zero em dashes (`—`) in `README.md` via `rg`, reviewed `git diff README.md`, and confirmed no application code, migrations, or rollback refs were modified.
+
+
 
 
 
