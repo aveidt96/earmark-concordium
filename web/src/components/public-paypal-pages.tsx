@@ -161,6 +161,8 @@ export interface ConcordiumActivityEvent {
   network?: string;
   toolId?: string;
   category?: string;
+  requestId?: string;
+  policyVersion?: string;
   decisionSummary?: string;
   toolSummary?: string;
   errorCode?: string;
@@ -623,6 +625,12 @@ export function ConcordiumActivityFeed({
                       onClick={() =>
                         downloadArticle12AuditJson({
                           id: event.id,
+                          ...(event.requestId
+                            ? { requestId: event.requestId }
+                            : {}),
+                          ...(event.policyVersion
+                            ? { policyVersion: event.policyVersion }
+                            : {}),
                           mandateId: event.mandateId,
                           cis8004AgentId: event.concordiumAgentId,
                           agentAddress,

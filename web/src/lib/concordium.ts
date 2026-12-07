@@ -292,7 +292,17 @@ export function ensureOwnerAddressColumns(pool: pg.Pool): Promise<void> {
         `ALTER TABLE earmark_paypal.attempts ADD COLUMN IF NOT EXISTS category TEXT`,
       );
       await pool.query(
+        `ALTER TABLE earmark_paypal.attempts
+         ADD COLUMN IF NOT EXISTS request_id TEXT,
+         ADD COLUMN IF NOT EXISTS policy_version TEXT DEFAULT 'neon-policy-v1'`,
+      );
+      await pool.query(
         `ALTER TABLE earmark_paypal.audit ADD COLUMN IF NOT EXISTS owner_address TEXT`,
+      );
+      await pool.query(
+        `CREATE UNIQUE INDEX IF NOT EXISTS attempts_request_id_uidx
+         ON earmark_paypal.attempts (request_id)
+         WHERE request_id IS NOT NULL`,
       );
       await pool.query(
         `CREATE INDEX IF NOT EXISTS mandates_owner_address_created_idx

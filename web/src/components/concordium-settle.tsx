@@ -8,6 +8,8 @@ const CANONICAL_EXPLORER_BASE = "https://ccdexplorer.io/testnet";
 
 export interface ConcordiumSettlementRecord {
   attemptId?: string;
+  requestId?: string;
+  policyVersion?: string;
   mandateId?: string;
   merchantId?: string;
   network?: string;
@@ -576,6 +578,10 @@ export function ConcordiumReceiptSummary({
           onClick={() =>
             downloadArticle12AuditJson({
               id: receipt.attemptId,
+              ...(receipt.requestId ? { requestId: receipt.requestId } : {}),
+              ...(receipt.policyVersion
+                ? { policyVersion: receipt.policyVersion }
+                : {}),
               mandateId: receipt.mandateId,
               cis8004AgentId: receipt.concordiumAgentId,
               network: receipt.network,
@@ -656,6 +662,8 @@ export function ConcordiumSettleControl({
       });
       const body = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
+        requestId?: string;
+        policyVersion?: string;
         network?: string;
         txHash?: string;
         explorerUrl?: string;
@@ -681,6 +689,8 @@ export function ConcordiumSettleControl({
       }
       setReceipt({
         ...(body.attemptId ? { attemptId: body.attemptId } : {}),
+        ...(body.requestId ? { requestId: body.requestId } : {}),
+        ...(body.policyVersion ? { policyVersion: body.policyVersion } : {}),
         ...(body.mandateId ? { mandateId: body.mandateId } : {}),
         ...(body.payTo ? { merchantId: body.payTo } : {}),
         ...(body.network ? { network: body.network } : {}),

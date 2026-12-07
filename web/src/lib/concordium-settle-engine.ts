@@ -31,6 +31,8 @@ import {
 } from "../server/paypal/domain";
 import { authorize } from "../server/paypal/policy";
 
+export const POLICY_VERSION = "neon-policy-v1" as const;
+
 export const settleBodySchema = z.strictObject({
   amountMinor: minorSchema.optional(),
   capMinor: minorSchema.optional(),
@@ -41,6 +43,7 @@ export const settleBodySchema = z.strictObject({
   category: z.string().min(1).max(64).optional(),
   allowedCategories: z.array(z.string().min(1).max(64)).min(1).optional(),
   decisionSummary: z.string().min(1).max(500).optional(),
+  requestId: z.string().trim().min(1).max(128).optional(),
 });
 
 export type SettleBodyInput = z.infer<typeof settleBodySchema>;
@@ -70,10 +73,98 @@ export async function executeConcordiumSettle({
       );
     }
     const amountMinor = input.amountMinor ?? "1000";
+    const requestId = input.requestId?.trim() || randomUUID();
 
     // 1. Load authenticated owner_address's active mandate from Neon.
     pool = new pg.Pool({ connectionString: getDatabaseUrl() });
     await ensureOwnerAddressColumns(pool);
+
+    // 1b. Neon-backed idempotency check: replay existing settled receipt without re-signing.
+    if (input.requestId?.trim()) {
+      const existingRes = await pool.query<{
+        attempt_id: string;
+        mandate_id: string;
+        merchant_id: string;
+        amount_minor: string;
+        network: string | null;
+        tool_id: string | null;
+        category: string | null;
+        request_id: string | null;
+        policy_version: string | null;
+        concordium_tx_hash: string | null;
+        concordium_agent_id: string | null;
+        record: {
+          x402Tool?: {
+            toolName?: string;
+            dataSource?: string;
+            summary?: string | null;
+            decisionSummary?: string | null;
+          };
+        } | null;
+        consumed_minor: string;
+        cap_minor: string;
+        created_at: Date;
+      }>(
+        `SELECT a.id AS attempt_id, a.mandate_id, a.merchant_id, a.amount_minor::text,
+                a.network, a.tool_id, a.category, a.request_id, a.policy_version,
+                a.concordium_tx_hash, a.concordium_agent_id, a.record, a.created_at,
+                m.consumed_minor::text, m.cap_minor::text
+         FROM earmark_paypal.attempts a
+         JOIN earmark_paypal.mandates m ON m.id = a.mandate_id
+         WHERE a.request_id = $1 AND a.owner_address = $2 AND a.concordium_tx_hash IS NOT NULL
+         LIMIT 1`,
+        [requestId, ownerAddress],
+      );
+      const existing = existingRes.rows[0];
+      if (existing && existing.concordium_tx_hash) {
+        const replayNetwork = existing.network || config.network;
+        const replayToolMeta = existing.record?.x402Tool;
+        const replayTool = existing.tool_id ? getX402Tool(existing.tool_id) : null;
+        return Response.json(
+          {
+            ok: true,
+            idempotentReplay: true,
+            requestId: existing.request_id ?? requestId,
+            policyVersion: existing.policy_version ?? POLICY_VERSION,
+            rail: replayNetwork.toLowerCase().startsWith("eip155:")
+              ? "evm"
+              : "concordium-testnet",
+            network: replayNetwork,
+            txHash: existing.concordium_tx_hash,
+            explorerUrl: buildMultichainTxUrl(
+              existing.concordium_tx_hash,
+              replayNetwork,
+            ),
+            concordiumAgentId: existing.concordium_agent_id ?? config.agentId,
+            mandateId: existing.mandate_id,
+            attemptId: existing.attempt_id,
+            amount: existing.amount_minor,
+            consumedMinor: existing.consumed_minor,
+            capMinor: existing.cap_minor,
+            asset: config.asset,
+            payTo: existing.merchant_id,
+            fetchedAt: existing.created_at.toISOString(),
+            ...(existing.tool_id
+              ? {
+                  toolId: existing.tool_id,
+                  toolName:
+                    replayToolMeta?.toolName ?? replayTool?.name ?? existing.tool_id,
+                  dataSource:
+                    replayToolMeta?.dataSource ?? replayTool?.dataSourceLabel,
+                }
+              : {}),
+            ...(existing.category ? { category: existing.category } : {}),
+            ...(replayToolMeta?.decisionSummary
+              ? { decisionSummary: replayToolMeta.decisionSummary }
+              : {}),
+            ...(replayToolMeta?.summary
+              ? { summary: replayToolMeta.summary }
+              : {}),
+          },
+          { status: 200, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    }
 
     const mandateRes = await pool.query<{
       id: string;
@@ -101,7 +192,11 @@ export async function executeConcordiumSettle({
     const mandateRow = mandateRes.rows[0];
     if (!mandateRow) {
       return Response.json(
-        { error: "BUDGET_EXHAUSTED" },
+        {
+          error: "BUDGET_EXHAUSTED",
+          requestId,
+          policyVersion: POLICY_VERSION,
+        },
         { status: 403, headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -264,6 +359,8 @@ export async function executeConcordiumSettle({
 
     const recordBlockedAudit = async (reasonCode: string) => {
       const detail = JSON.stringify({
+        requestId,
+        policyVersion: POLICY_VERSION,
         toolId: selectedTool?.id ?? null,
         toolName: selectedTool?.name ?? null,
         category: effectiveCategory,
@@ -305,6 +402,8 @@ export async function executeConcordiumSettle({
       return Response.json(
         {
           error: "CATEGORY_NOT_ALLOWED",
+          requestId,
+          policyVersion: POLICY_VERSION,
           toolId: selectedTool?.id ?? null,
           category: effectiveCategory,
           network: requirements.network,
@@ -327,6 +426,8 @@ export async function executeConcordiumSettle({
       return Response.json(
         {
           error: code,
+          requestId,
+          policyVersion: POLICY_VERSION,
           toolId: selectedTool?.id ?? null,
           category: effectiveCategory,
           network: requirements.network,
@@ -457,8 +558,8 @@ export async function executeConcordiumSettle({
 
       await client.query(
         `INSERT INTO earmark_paypal.attempts
-          (id, mandate_id, purchase_key, merchant_id, amount_minor, currency, state, budget_state, order_id, capture_id, create_request_id, capture_request_id, record, concordium_tx_hash, concordium_agent_id, owner_address, network, tool_id, category)
-         VALUES ($1, $2, $3, $4, $5, $6, 'RESERVED', 'RESERVED', NULL, NULL, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+          (id, mandate_id, purchase_key, merchant_id, amount_minor, currency, state, budget_state, order_id, capture_id, create_request_id, capture_request_id, record, concordium_tx_hash, concordium_agent_id, owner_address, network, tool_id, category, request_id, policy_version)
+         VALUES ($1, $2, $3, $4, $5, $6, 'RESERVED', 'RESERVED', NULL, NULL, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
         [
           attempt.id,
           mandate.id,
@@ -471,6 +572,8 @@ export async function executeConcordiumSettle({
           JSON.stringify({
             ...attempt,
             fingerprint: fp,
+            requestId,
+            policyVersion: POLICY_VERSION,
             ...(toolMeta ? { x402Tool: toolMeta } : {}),
           }),
           txHash,
@@ -479,12 +582,16 @@ export async function executeConcordiumSettle({
           network,
           selectedTool?.id ?? null,
           effectiveCategory,
+          requestId,
+          POLICY_VERSION,
         ],
       );
 
       const settledAttempt = {
         ...attempt,
         fingerprint: fp,
+        requestId,
+        policyVersion: POLICY_VERSION,
         ...(toolMeta ? { x402Tool: toolMeta } : {}),
         state: "SUCCEEDED" as const,
         budgetState: "CONSUMED" as const,
@@ -529,6 +636,9 @@ export async function executeConcordiumSettle({
     return Response.json(
       {
         ok: true,
+        idempotentReplay: false,
+        requestId,
+        policyVersion: POLICY_VERSION,
         rail: adapter.rail,
         network,
         txHash,
@@ -589,6 +699,8 @@ export async function getConcordiumSettlementSnapshot(): Promise<Response> {
       network: string;
       toolId?: string;
       category?: string;
+      requestId?: string;
+      policyVersion: string;
       txHash: string;
       explorerUrl: string;
       concordiumAgentId: string;
@@ -609,12 +721,15 @@ export async function getConcordiumSettlementSnapshot(): Promise<Response> {
         network: string | null;
         tool_id: string | null;
         category: string | null;
+        request_id: string | null;
+        policy_version: string | null;
         concordium_tx_hash: string;
         concordium_agent_id: string | null;
         created_at: Date;
       }>(
         `SELECT a.id AS attempt_id, a.mandate_id, a.merchant_id, a.amount_minor::text,
                 a.state, a.budget_state, a.network, a.tool_id, a.category,
+                a.request_id, a.policy_version,
                 a.concordium_tx_hash, a.concordium_agent_id,
                 a.created_at, m.consumed_minor::text, m.cap_minor::text
          FROM earmark_paypal.attempts a
@@ -637,6 +752,8 @@ export async function getConcordiumSettlementSnapshot(): Promise<Response> {
           network,
           ...(r.tool_id ? { toolId: r.tool_id } : {}),
           ...(r.category ? { category: r.category } : {}),
+          ...(r.request_id ? { requestId: r.request_id } : {}),
+          policyVersion: r.policy_version || POLICY_VERSION,
           txHash: r.concordium_tx_hash,
           explorerUrl: buildMultichainTxUrl(r.concordium_tx_hash, network),
           concordiumAgentId: r.concordium_agent_id ?? concordiumAgentId,

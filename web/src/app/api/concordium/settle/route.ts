@@ -38,6 +38,13 @@ export async function POST(request: Request) {
     );
   }
 
+  const headerRequestId =
+    request.headers.get("idempotency-key")?.trim() ||
+    request.headers.get("x-request-id")?.trim();
+  if (!input.requestId && headerRequestId && headerRequestId.length <= 128) {
+    input = { ...input, requestId: headerRequestId };
+  }
+
   return executeConcordiumSettle({
     ownerAddress,
     requestUrl: request.url,

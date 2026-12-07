@@ -1,12 +1,26 @@
 # Earmark PayPal — active handoff and change log
 
-Last updated: **2026-12-06**
+Last updated: **2026-12-07**
 
 This is the active handoff for Earmark PayPal. The inherited root `HANDOFF` file
 contains original Monad project history. All future changes must be recorded
 here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
+
+- **2026-12-07: Neon-backed payment idempotency (`request_id`) and
+  `policy_version` (`neon-policy-v1`) tracking implemented on `main`.** Added
+  strictly additive `database/paypal/005_request_idempotency.sql` and runtime
+  DDL in `ensureOwnerAddressColumns` (`attempts.request_id TEXT`,
+  `attempts.policy_version TEXT DEFAULT 'neon-policy-v1'`, and partial unique
+  index `attempts_request_id_uidx`). Updated `concordium-settle-engine.ts`,
+  `api/concordium/settle/route.ts`, and `api/concordium/chain/route.ts` to
+  accept `requestId` / `Idempotency-Key`, replay previously settled receipts
+  from Neon without re-signing or double-charging (`idempotentReplay: true`),
+  derive deterministic per-step chain request IDs, persist `request_id` and
+  `policy_version` on attempts and `CONCORDIUM_X402_BLOCKED` audit rows, and
+  emit both fields in EU AI Act Article 12 (`eu-ai-act-article-12-audit-v1`)
+  JSON exports across `/`, `/judge`, and `/activity`.
 
 - **2026-12-06: Fixed `UNSUPPORTED_X402_NETWORK` mismatch, mandate balance
   propagation, and chain step counter on `main`.** Root cause: `@x402/concordium`
@@ -10176,6 +10190,23 @@ Changes:
 
 Checks:
 - Verified zero em dashes (`—`) in `README.md` via `rg`, reviewed `git diff README.md`, and confirmed no application code, migrations, or rollback refs were modified.
+
+### 2026-12-07 — Neon-backed payment idempotency (`request_id`) and `policy_version` tracking on `main`
+
+Request: Implement Neon-backed payment idempotency (`request_id`) and `policy_version` (`neon-policy-v1`) tracking across the Concordium settlement engine, `/api/concordium/settle`, `/api/concordium/chain`, `/activity`, and EU AI Act Article 12 JSON audit exports on `main` without touching `working-end`, `backup/working-end`, `working-end-2`, `backup/working-end-2`, or `/judge` Fund/Defund locks.
+
+Changes:
+- `database/paypal/005_request_idempotency.sql` (new) & `web/src/lib/concordium.ts`: added strictly additive nullable `request_id TEXT`, `policy_version TEXT DEFAULT 'neon-policy-v1'`, and partial unique index `attempts_request_id_uidx` on `earmark_paypal.attempts` (both migration SQL and idempotent `ensureOwnerAddressColumns` runtime bootstrap).
+- `web/src/lib/concordium-settle-engine.ts` & `web/src/app/api/concordium/settle/route.ts`: exported `POLICY_VERSION = "neon-policy-v1"`, added optional `requestId` to `settleBodySchema` (plus `Idempotency-Key` / `X-Request-Id` header fallback in `settle/route.ts`), added pre-sign Neon idempotency lookup replaying existing settled receipts (`idempotentReplay: true`) without re-signing or double-charging, persisted `request_id` and `policy_version` on `attempts` and `CONCORDIUM_X402_BLOCKED` audit rows, and returned them in `POST`/`GET` responses.
+- `web/src/app/api/concordium/chain/route.ts`: accepted optional `requestId` / `Idempotency-Key` (defaulting to `randomUUID()`), derived deterministic per-step `stepRequestId` (`<chainRequestId>:step-<n>:<toolId>`) passed into `executeConcordiumSettle`, and returned `requestId`, `policyVersion`, and `idempotentReplay` on step receipts and top-level responses.
+- `web/src/lib/audit-export.ts`: extended `AuditExportInput` and `Article12AuditBundle` to include `requestId` and `policyVersion` in `metadata`, `decisionTrace`, and `settlement`.
+- `web/src/components/x402-tools-drawer.tsx`, `web/src/components/concordium-settle.tsx`, `web/src/app/activity/page.tsx`, `web/src/components/public-paypal-pages.tsx`: loaded and propagated `requestId` and `policyVersion` across settled receipts, chain steps, and `/activity` settled/blocked rows into `downloadArticle12AuditJson`.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax check passed on all modified `.ts` files (`concordium.ts`, `concordium-settle-engine.ts`, `audit-export.ts`, `api/concordium/settle/route.ts`, `api/concordium/chain/route.ts`).
+- `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox (`EAI_AGAIN`), so local `npm run build` / `typecheck` did not run; Vercel Production deployment on `main` verifies the full TypeScript typecheck and Next.js build.
+
 
 
 

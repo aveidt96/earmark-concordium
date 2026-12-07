@@ -52,6 +52,8 @@ async function loadConcordiumActivity(): Promise<{
         network: string | null;
         tool_id: string | null;
         category: string | null;
+        request_id: string | null;
+        policy_version: string | null;
         record: {
           x402Tool?: {
             toolName?: string;
@@ -66,7 +68,7 @@ async function loadConcordiumActivity(): Promise<{
         created_at: Date;
       }>(
         `SELECT a.id, a.mandate_id, a.merchant_id, a.amount_minor::text,
-                a.state, a.network, a.tool_id, a.category, a.record,
+                a.state, a.network, a.tool_id, a.category, a.request_id, a.policy_version, a.record,
                 a.concordium_tx_hash, a.concordium_agent_id,
                 m.cap_minor::text, m.consumed_minor::text, a.created_at
          FROM earmark_paypal.attempts a
@@ -133,6 +135,8 @@ async function loadConcordiumActivity(): Promise<{
         network,
         ...(row.tool_id ? { toolId: row.tool_id } : {}),
         ...(row.category ? { category: row.category } : {}),
+        ...(row.request_id ? { requestId: row.request_id } : {}),
+        ...(row.policy_version ? { policyVersion: row.policy_version } : {}),
         ...(toolMeta?.decisionSummary
           ? { decisionSummary: toolMeta.decisionSummary }
           : {}),
@@ -160,6 +164,8 @@ async function loadConcordiumActivity(): Promise<{
         txHash?: unknown;
         concordiumAgentId?: unknown;
         walletAddress?: unknown;
+        requestId?: unknown;
+        policyVersion?: unknown;
         toolId?: unknown;
         toolName?: unknown;
         category?: unknown;
@@ -177,6 +183,15 @@ async function loadConcordiumActivity(): Promise<{
       }
 
       if (row.action === "CONCORDIUM_X402_BLOCKED") {
+        const requestId =
+          typeof parsed.requestId === "string" && parsed.requestId.trim()
+            ? parsed.requestId.trim()
+            : undefined;
+        const policyVersion =
+          typeof parsed.policyVersion === "string" &&
+          parsed.policyVersion.trim()
+            ? parsed.policyVersion.trim()
+            : undefined;
         const toolId =
           typeof parsed.toolId === "string" && parsed.toolId.trim()
             ? parsed.toolId.trim()
@@ -223,6 +238,8 @@ async function loadConcordiumActivity(): Promise<{
           ...(merchantId ? { merchantId } : {}),
           network,
           errorCode: reason,
+          ...(requestId ? { requestId } : {}),
+          ...(policyVersion ? { policyVersion } : {}),
           ...(toolId ? { toolId } : {}),
           ...(category ? { category } : {}),
           ...(decisionSummary ? { decisionSummary } : {}),

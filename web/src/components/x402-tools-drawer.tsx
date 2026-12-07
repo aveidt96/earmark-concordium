@@ -19,6 +19,9 @@ import {
 
 export interface ChainStepResult {
   stepIndex: number;
+  requestId?: string;
+  policyVersion?: string;
+  idempotentReplay?: boolean;
   toolId: X402ToolId;
   toolName: string;
   category: X402ToolCategory;
@@ -45,6 +48,8 @@ export interface ChainStepResult {
 
 export interface ChainExecutionResult {
   ok: boolean;
+  requestId?: string;
+  policyVersion?: string;
   concordiumAgentId?: string;
   agentAddress?: string;
   plannerSource: "gemini" | "deterministic";
@@ -576,6 +581,15 @@ export function X402ChainResultView({
                     onClick={() =>
                       downloadArticle12AuditJson({
                         id: step.attemptId || `step-${step.stepIndex}-${step.toolId}`,
+                        ...(step.requestId || result.requestId
+                          ? { requestId: step.requestId ?? result.requestId }
+                          : {}),
+                        ...(step.policyVersion || result.policyVersion
+                          ? {
+                              policyVersion:
+                                step.policyVersion ?? result.policyVersion,
+                            }
+                          : {}),
                         mandateId: step.mandateId ?? result.mandateId,
                         cis8004AgentId: agentIdForExport,
                         ...(result.agentAddress

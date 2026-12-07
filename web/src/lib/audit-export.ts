@@ -2,6 +2,8 @@ const CANONICAL_CONCORDIUM_EXPLORER = "https://ccdexplorer.io/testnet";
 
 export interface AuditExportInput {
   id?: string | undefined;
+  requestId?: string | undefined;
+  policyVersion?: string | undefined;
   mandateId?: string | undefined;
   cis8004AgentId: string;
   agentAddress?: string | undefined;
@@ -27,6 +29,8 @@ export interface Article12AuditBundle {
     regulation: "EU AI Act — Article 12 (Record-keeping)";
     exportedAt: string;
     application: "Earmark";
+    requestId: string | null;
+    policyVersion: string;
   };
   identity: {
     cis8004AgentId: string;
@@ -46,6 +50,7 @@ export interface Article12AuditBundle {
   decisionTrace: {
     discoverySummary: string;
     policyEngine: "Neon PostgreSQL deterministic policy engine";
+    policyVersion: string;
     decision: "PASS" | "BLOCKED";
     reason: string;
     toolId: string | null;
@@ -61,6 +66,7 @@ export interface Article12AuditBundle {
   settlement: {
     protocol: "x402";
     status: "SETTLED" | "BLOCKED_BEFORE_SETTLEMENT";
+    requestId: string | null;
     txHash: string | null;
     amountMinor: string;
     unit: "microCCD";
@@ -112,6 +118,8 @@ export function buildArticle12AuditBundle(
       ? "SPENDING_POLICY_REJECTED"
       : "ALL_POLICY_CHECKS_PASSED");
   const isBlocked = decision === "BLOCKED";
+  const requestId = input.requestId?.trim() || null;
+  const policyVersion = input.policyVersion?.trim() || "neon-policy-v1";
 
   return {
     metadata: {
@@ -119,6 +127,8 @@ export function buildArticle12AuditBundle(
       regulation: "EU AI Act — Article 12 (Record-keeping)",
       exportedAt: new Date().toISOString(),
       application: "Earmark",
+      requestId,
+      policyVersion,
     },
     identity: {
       cis8004AgentId: input.cis8004AgentId || rawAddress || "unconfigured",
@@ -145,6 +155,7 @@ export function buildArticle12AuditBundle(
         input.decisionSummary ||
         "Merchant offer evaluated and matched against active Earmark spending mandate.",
       policyEngine: "Neon PostgreSQL deterministic policy engine",
+      policyVersion,
       decision,
       reason,
       toolId: input.toolId ?? null,
@@ -168,6 +179,7 @@ export function buildArticle12AuditBundle(
     settlement: {
       protocol: "x402",
       status: isBlocked ? "BLOCKED_BEFORE_SETTLEMENT" : "SETTLED",
+      requestId,
       txHash: input.txHash?.trim() ? input.txHash : null,
       amountMinor: input.amountMinor,
       unit: "microCCD",

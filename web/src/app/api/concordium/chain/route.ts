@@ -13,7 +13,10 @@ import {
   isJudgeSandbox,
   JUDGE_SANDBOX_OWNER,
 } from "../../../../lib/concordium-session";
-import { executeConcordiumSettle } from "../../../../lib/concordium-settle-engine";
+import {
+  POLICY_VERSION,
+  executeConcordiumSettle,
+} from "../../../../lib/concordium-settle-engine";
 import {
   CONCORDIUM_TESTNET_NETWORK,
   DUE_DILIGENCE_SAMPLE_PROMPT,
@@ -34,6 +37,7 @@ const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 
 const chainRequestSchema = z.strictObject({
   instruction: z.string().trim().min(1).max(1000).optional(),
+  requestId: z.string().trim().min(1).max(96).optional(),
   toolIds: z
     .array(
       z.enum([
@@ -56,6 +60,9 @@ const chainRequestSchema = z.strictObject({
 
 interface ChainStepReceipt {
   stepIndex: number;
+  requestId: string;
+  policyVersion: string;
+  idempotentReplay?: boolean;
   toolId: X402ToolId;
   toolName: string;
   category: X402ToolCategory;
@@ -355,6 +362,15 @@ export async function POST(request: Request) {
 
     const initialMandate = await loadOrInitializeMandateBalance();
 
+    const headerRequestId =
+      request.headers.get("idempotency-key")?.trim() ||
+      request.headers.get("x-request-id")?.trim();
+    const chainRequestId =
+      parsed.data.requestId ||
+      (headerRequestId && headerRequestId.length <= 96
+        ? headerRequestId
+        : randomUUID());
+
     const steps: ChainStepReceipt[] = [];
     let settledCount = 0;
     let blockedAtStep: number | null = null;
@@ -368,6 +384,10 @@ export async function POST(request: Request) {
       const toolId = plan.toolIds[index]!;
       const tool = X402_TOOL_MAP[toolId];
       const stepNumber = index + 1;
+      const stepRequestId = `${chainRequestId}:step-${stepNumber}:${tool.id}`.slice(
+        0,
+        128,
+      );
 
       const stepRes = await executeConcordiumSettle({
         ownerAddress,
@@ -375,6 +395,7 @@ export async function POST(request: Request) {
         input: {
           toolId: tool.id,
           amountMinor: tool.priceMicroCcd,
+          requestId: stepRequestId,
           ...(parsed.data.allowedCategories
             ? { allowedCategories: parsed.data.allowedCategories }
             : {}),
@@ -387,6 +408,9 @@ export async function POST(request: Request) {
       });
       const stepJson = (await stepRes.json().catch(() => ({}))) as {
         ok?: boolean;
+        idempotentReplay?: boolean;
+        requestId?: string;
+        policyVersion?: string;
         error?: string;
         rail?: string;
         network?: string;
@@ -416,6 +440,9 @@ export async function POST(request: Request) {
 
         steps.push({
           stepIndex: stepNumber,
+          requestId: stepJson.requestId ?? stepRequestId,
+          policyVersion: stepJson.policyVersion ?? POLICY_VERSION,
+          ...(stepJson.idempotentReplay ? { idempotentReplay: true } : {}),
           toolId: tool.id,
           toolName: tool.name,
           category: tool.category,
@@ -424,7 +451,9 @@ export async function POST(request: Request) {
           dataSource: tool.dataSourceLabel,
           status: "SETTLED",
           decision: "PASS",
-          reason: "Neon mandate check passed; HTTP 402 settled on Concordium.",
+          reason: stepJson.idempotentReplay
+            ? "Idempotent replay: returned previously settled Concordium receipt."
+            : "Neon mandate check passed; HTTP 402 settled on Concordium.",
           ...(stepJson.attemptId ? { attemptId: stepJson.attemptId } : {}),
           ...(stepJson.mandateId ? { mandateId: stepJson.mandateId } : {}),
           ...(stepJson.txHash ? { txHash: stepJson.txHash } : {}),
@@ -455,6 +484,8 @@ export async function POST(request: Request) {
 
         steps.push({
           stepIndex: stepNumber,
+          requestId: stepJson.requestId ?? stepRequestId,
+          policyVersion: stepJson.policyVersion ?? POLICY_VERSION,
           toolId: tool.id,
           toolName: tool.name,
           category: tool.category,
@@ -481,6 +512,8 @@ export async function POST(request: Request) {
     return Response.json(
       {
         ok: settledCount > 0 || blockedAtStep !== null,
+        requestId: chainRequestId,
+        policyVersion: POLICY_VERSION,
         concordiumAgentId: publicAgentInfo.concordiumAgentId,
         agentAddress: publicAgentInfo.agentAddress,
         plannerSource: plan.plannerSource,
