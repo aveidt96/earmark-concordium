@@ -167,6 +167,19 @@ export function PurchasingChat({
   const [incompleteComparison, setIncompleteComparison] =
     useState<IncompleteComparison | null>(null);
   const pending = useRef(false);
+  const [promptChainIntentId, setPromptChainIntentId] = useState<string>(() =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `chain-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+  );
+  const lastChainInstructionRef = useRef<string>("");
+
+  function generateChatIntentId(): string {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    return `chain-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
 
   useEffect(() => {
     if (publicResearch) return;
@@ -204,12 +217,29 @@ export function PurchasingChat({
   async function runX402Chain(opts: {
     instruction: string;
     toolIds?: X402ToolId[];
-  }) {
-    if (pending.current) return;
+    requestId?: string;
+  }): Promise<boolean> {
+    if (pending.current) return false;
     if (inputLocked) {
       onRequestConnect?.();
-      return;
+      return false;
     }
+
+    let activeRequestId = opts.requestId;
+    if (!activeRequestId) {
+      const normalizedInstruction = opts.instruction.trim();
+      if (
+        lastChainInstructionRef.current &&
+        lastChainInstructionRef.current !== normalizedInstruction
+      ) {
+        activeRequestId = generateChatIntentId();
+        setPromptChainIntentId(activeRequestId);
+      } else {
+        activeRequestId = promptChainIntentId;
+      }
+      lastChainInstructionRef.current = normalizedInstruction;
+    }
+
     pending.current = true;
     setInstruction(opts.instruction);
     setSubmitted(opts.instruction);
@@ -229,9 +259,13 @@ export function PurchasingChat({
       const response = await fetch("/api/concordium/chain", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": activeRequestId,
+        },
         body: JSON.stringify({
           instruction: opts.instruction,
+          requestId: activeRequestId,
           ...(opts.toolIds && opts.toolIds.length > 0
             ? { toolIds: opts.toolIds }
             : {}),
@@ -250,6 +284,10 @@ export function PurchasingChat({
         );
       }
       setChainResult(body);
+      if (!opts.requestId) {
+        setPromptChainIntentId(generateChatIntentId());
+        lastChainInstructionRef.current = "";
+      }
       if (body.settledCount > 0) {
         onSettled?.();
       }
@@ -260,10 +298,12 @@ export function PurchasingChat({
           blockedStep?.priceMicroCcd ?? "0",
         );
       }
+      return true;
     } catch (failure) {
       setError(
         failure instanceof Error ? failure.message : "CHAIN_EXECUTION_FAILED",
       );
+      return false;
     } finally {
       pending.current = false;
       setBusy(false);
@@ -815,7 +855,7 @@ export function PurchasingChat({
         <div style={{ marginBottom: "12px" }}>
           <X402ToolsDrawer
             busy={busy}
-            onRunChain={(opts) => void runX402Chain(opts)}
+            onRunChain={(opts) => runX402Chain(opts)}
             onSelectPrompt={(prompt) => setInstruction(prompt)}
           />
         </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { downloadArticle12AuditJson } from "../lib/audit-export";
 import {
   DUE_DILIGENCE_CHAIN_IDS,
@@ -16,6 +16,16 @@ import {
   ConcordiumPolicyReceiptStrip,
   shortConcordium,
 } from "./concordium-settle";
+
+function generateChainIntentId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `chain-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export interface ChainStepResult {
   stepIndex: number;
@@ -83,10 +93,39 @@ export function X402ToolsDrawer({
   onSelectPrompt,
 }: {
   busy: boolean;
-  onRunChain: (opts: { instruction: string; toolIds?: X402ToolId[] }) => void;
+  onRunChain: (opts: {
+    instruction: string;
+    toolIds?: X402ToolId[];
+    requestId?: string;
+  }) => Promise<boolean> | void;
   onSelectPrompt: (prompt: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [chainIntentId, setChainIntentId] = useState<string>(() =>
+    generateChainIntentId(),
+  );
+  const lastToolsKeyRef = useRef<string>(DUE_DILIGENCE_CHAIN_IDS.join(","));
+
+  async function triggerChain(opts: {
+    instruction: string;
+    toolIds: X402ToolId[];
+  }) {
+    const toolsKey = opts.toolIds.join(",");
+    let activeIntentId = chainIntentId;
+    if (lastToolsKeyRef.current !== toolsKey) {
+      lastToolsKeyRef.current = toolsKey;
+      activeIntentId = generateChainIntentId();
+      setChainIntentId(activeIntentId);
+    }
+    const completed = await onRunChain({
+      ...opts,
+      requestId: activeIntentId,
+    });
+    if (completed === true) {
+      // Rotate chainIntentId after a completed run so the next distinct run gets a fresh ID.
+      setChainIntentId(generateChainIntentId());
+    }
+  }
 
   return (
     <div
@@ -153,7 +192,7 @@ export function X402ToolsDrawer({
             type="button"
             disabled={busy}
             onClick={() =>
-              onRunChain({
+              void triggerChain({
                 instruction: DUE_DILIGENCE_SAMPLE_PROMPT,
                 toolIds: [...DUE_DILIGENCE_CHAIN_IDS],
               })
@@ -297,7 +336,7 @@ export function X402ToolsDrawer({
                 type="button"
                 disabled={busy}
                 onClick={() =>
-                  onRunChain({
+                  void triggerChain({
                     instruction: FULL_STRESS_SAMPLE_PROMPT,
                     toolIds: [...FULL_STRESS_CHAIN_IDS],
                   })

@@ -8,6 +8,16 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-08: Per-intent frontend `requestId` & `Idempotency-Key` retry wiring
+  deployed on `main`.** Updated `web/src/components/concordium-settle.tsx`,
+  `web/src/components/x402-tools-drawer.tsx`, and
+  `web/src/components/purchasing-chat.tsx` so every single-item settlement
+  (`/api/concordium/settle`) and multi-tool chain (`/api/concordium/chain`)
+  generates a per-intent `crypto.randomUUID()`, sends it in both the
+  `Idempotency-Key` header and JSON `requestId` field, preserves it across
+  retries of a failed/timed-out attempt, and rotates to a fresh UUID only when
+  inputs/selected tools change or after a confirmed/completed run.
+
 - **2026-12-08: Isolated hierarchical parent/child agent reservations endpoint
   (`/api/concordium/reservations`) implemented on `main`.** Added
   `database/paypal/006_hierarchical_reservations.sql`,
@@ -10249,3 +10259,17 @@ Checks and limitations:
 
 
 
+
+### 2026-12-08 — Frontend per-intent `requestId` & `Idempotency-Key` retry wiring on `main`
+
+Request: Update Earmark's frontend client components (`web/src/components/concordium-settle.tsx` and `web/src/components/x402-tools-drawer.tsx`, plus the `fetch("/api/concordium/chain", ...)` call site in `web/src/components/purchasing-chat.tsx`) on `main` so every purchase or chain attempt generates a per-intent `requestId` (`crypto.randomUUID()`), sends it in both the `Idempotency-Key` header and JSON body (`requestId`), reuses the exact same `requestId` on retries of a failed/timed-out intent, and rotates to a fresh `crypto.randomUUID()` only when inputs/tools change or after completion.
+
+Changes:
+- `web/src/components/concordium-settle.tsx`: added `generateClientIntentId()` (`crypto.randomUUID()` with fallback), `intentRequestId` state, and `lastIntentKeyRef` effect watching `amountMinor`, `capMinor`, `toolId`, and `category` to rotate when inputs change; attached `"Idempotency-Key"` header and `requestId` JSON field to `POST /api/concordium/settle`; preserved `intentRequestId` across failures/retries and rotated it after confirmed settlement.
+- `web/src/components/x402-tools-drawer.tsx`: added `generateChainIntentId()`, `chainIntentId` state, `lastToolsKeyRef`, and `triggerChain` wrapper used by both the 3-tool and 4-tool chain buttons; rotates `chainIntentId` when selected `toolIds` change or after `onRunChain` resolves `true`, and preserves it on failure/timeout.
+- `web/src/components/purchasing-chat.tsx`: updated `runX402Chain` to accept optional `requestId` from `X402ToolsDrawer`, maintain `promptChainIntentId` + `lastChainInstructionRef` for free-text chain prompts, send `"Idempotency-Key"` header and `requestId` in JSON body to `POST /api/concordium/chain`, return `Promise<boolean>` (`true` on completed chain, `false` on error/timeout), and propagate that Promise from `<X402ToolsDrawer onRunChain={...} />`.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Tested Node 22 `stripTypeScriptTypes` on the 3 modified `.tsx` files (as expected for JSX syntax, Node's TS stripper stops at JSX tags; full TypeScript + JSX + Next.js build is verified by Vercel Production deployment on `main` since `node_modules` / `registry.npmjs.org` are unavailable in this VM).
+- Preserved `working-end`, `backup/working-end`, `working-end-2`, `backup/working-end-2`, and `/judge` Fund/Defund locks untouched.

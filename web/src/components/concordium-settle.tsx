@@ -619,6 +619,16 @@ export function ConcordiumReceiptSummary({
   );
 }
 
+function generateClientIntentId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function ConcordiumSettleControl({
   amountMinor = "1000",
   capMinor = "1000000",
@@ -641,6 +651,18 @@ export function ConcordiumSettleControl({
   const [receipt, setReceipt] = useState<ConcordiumSettlementRecord | null>(
     null,
   );
+  const [intentRequestId, setIntentRequestId] = useState<string>(() =>
+    generateClientIntentId(),
+  );
+  const intentKey = `${amountMinor}|${capMinor}|${toolId ?? ""}|${category ?? ""}`;
+  const lastIntentKeyRef = useRef(intentKey);
+
+  useEffect(() => {
+    if (lastIntentKeyRef.current !== intentKey) {
+      lastIntentKeyRef.current = intentKey;
+      setIntentRequestId(generateClientIntentId());
+    }
+  }, [intentKey]);
 
   async function runSettle() {
     setPhase("checking");
@@ -648,14 +670,19 @@ export function ConcordiumSettleControl({
     setReceipt(null);
     await Promise.resolve();
     setPhase("settling");
+    const activeRequestId = intentRequestId;
     try {
       const res = await fetch("/api/concordium/settle", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": activeRequestId,
+        },
         body: JSON.stringify({
           amountMinor,
           capMinor,
+          requestId: activeRequestId,
           ...(toolId ? { toolId } : {}),
           ...(category ? { category } : {}),
         }),
@@ -689,7 +716,9 @@ export function ConcordiumSettleControl({
       }
       setReceipt({
         ...(body.attemptId ? { attemptId: body.attemptId } : {}),
-        ...(body.requestId ? { requestId: body.requestId } : {}),
+        ...(body.requestId
+          ? { requestId: body.requestId }
+          : { requestId: activeRequestId }),
         ...(body.policyVersion ? { policyVersion: body.policyVersion } : {}),
         ...(body.mandateId ? { mandateId: body.mandateId } : {}),
         ...(body.payTo ? { merchantId: body.payTo } : {}),
@@ -708,8 +737,11 @@ export function ConcordiumSettleControl({
         capMinor: body.capMinor ?? "1000000",
       });
       setPhase("settled");
+      // Rotate intentRequestId after confirmed settlement for the next distinct purchase.
+      setIntentRequestId(generateClientIntentId());
       onSettled?.();
     } catch (err) {
+      // Keep intentRequestId unchanged on network/timeout errors so retries replay safely.
       setPhase("blocked");
       setError(err instanceof Error ? err.message : "CONCORDIUM_SETTLE_ERROR");
     }
