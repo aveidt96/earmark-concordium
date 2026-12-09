@@ -10273,3 +10273,14 @@ Changes:
 Checks and limitations:
 - Tested Node 22 `stripTypeScriptTypes` on the 3 modified `.tsx` files (as expected for JSX syntax, Node's TS stripper stops at JSX tags; full TypeScript + JSX + Next.js build is verified by Vercel Production deployment on `main` since `node_modules` / `registry.npmjs.org` are unavailable in this VM).
 - Preserved `working-end`, `backup/working-end`, `working-end-2`, `backup/working-end-2`, and `/judge` Fund/Defund locks untouched.
+
+### 2026-12-09 — Audit and update `README.md` on `main`
+
+Request: Audit and update `README.md` on `main` (`3e02b31`) to reflect the current production build of Earmark for the Concordium Trusted Agents Hackathon without modifying any code files, SQL files, `/judge` locks, or rollback refs (`working-end`, `backup/working-end`, `working-end-2`, `backup/working-end-2`).
+
+Changes:
+- `README.md`: refreshed top-level Live Production Links & Demo Video section (`/judge`, `/activity`, `/api/concordium/reservations`, YouTube demo), added Core Security & Treasury Guarantees (pre-sign policy evaluation `Gas: Not signed`, end-to-end `request_id` / `Idempotency-Key` deduplication with `attempts_request_id_uidx` and `policy_version: "neon-policy-v1"`, hierarchical parent/child reservations with TTL expiry and reconciliation, EU AI Act Article 12 `eu-ai-act-article-12-audit-v1` export), added Quick Verification Commands (`curl` examples for `/api/concordium/reservations` and `/api/concordium/chain`, plus verified Concordium Testnet `CCDExplorer` block `51,859,221` note), and updated Database Migrations list to include `005_request_idempotency.sql` and `006_hierarchical_reservations.sql`.
+- `HANDOFF-PAYPAL.md`: appended this documentation-only session entry per `AGENTS.md`.
+
+Checks and limitations:
+- Verified zero em dashes in `README.md` and confirmed no application code, SQL migrations, `/judge` locks, or rollback refs were modified.
