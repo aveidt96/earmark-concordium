@@ -1,12 +1,26 @@
 # Earmark PayPal — active handoff and change log
 
-Last updated: **2026-12-07**
+Last updated: **2026-12-08**
 
 This is the active handoff for Earmark PayPal. The inherited root `HANDOFF` file
 contains original Monad project history. All future changes must be recorded
 here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
+
+- **2026-12-08: Isolated hierarchical parent/child agent reservations endpoint
+  (`/api/concordium/reservations`) implemented on `main`.** Added
+  `database/paypal/006_hierarchical_reservations.sql`,
+  `web/src/lib/reservations.ts` (`ensureReservationTables`,
+  `seedHierarchicalBudget`, `createHierarchicalReservation`,
+  `settleHierarchicalReservation`, `releaseHierarchicalReservation`,
+  `getHierarchicalBudgetStatus`), and
+  `web/src/app/api/concordium/reservations/route.ts` (`GET` status + `POST`
+  `seed`/`reserve`/`settle`/`release`/`status` with `Idempotency-Key`/`X-Request-Id`
+  reconciliation, transactional `FOR UPDATE` parent/child locking, TTL expiry
+  sweep, and `23505` race reconciliation). Preserved `/judge`,
+  `/api/concordium/chain`, `/api/concordium/settle`, and all rollback refs
+  untouched.
 
 - **2026-12-07: Neon-backed payment idempotency (`request_id`) and
   `policy_version` (`neon-policy-v1`) tracking implemented on `main`.** Added
@@ -10206,6 +10220,21 @@ Changes:
 Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax check passed on all modified `.ts` files (`concordium.ts`, `concordium-settle-engine.ts`, `audit-export.ts`, `api/concordium/settle/route.ts`, `api/concordium/chain/route.ts`).
 - `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox (`EAI_AGAIN`), so local `npm run build` / `typecheck` did not run; Vercel Production deployment on `main` verifies the full TypeScript typecheck and Next.js build.
+
+### 2026-12-08 — Isolated hierarchical parent/child agent reservations (`/api/concordium/reservations`) on `main`
+
+Request: Implement hierarchical parent/child agent reservations with TTL expiry release and per-intent `request_id` status reconciliation in an isolated endpoint (`/api/concordium/reservations`) on `main` without modifying `/judge`, `/api/concordium/chain`, `/api/concordium/settle`, `working-end`, `backup/working-end`, `working-end-2`, or `backup/working-end-2`.
+
+Changes:
+- `database/paypal/006_hierarchical_reservations.sql` (new): defines isolated tables `earmark_paypal.parent_mandates`, `earmark_paypal.child_agent_caps`, `earmark_paypal.reservations` (`request_id TEXT NOT NULL UNIQUE`, `status IN ('RESERVED', 'SETTLED', 'EXPIRED', 'RELEASED')`, `expires_at TIMESTAMPTZ`), and index `reservations_parent_status_expires_idx`.
+- `web/src/lib/reservations.ts` (new): process-cached `ensureReservationTables()` bootstrap, CCD/microCCD parser `parseMicroCcdAmount`, `seedHierarchicalBudget`, `createHierarchicalReservation` (Step A `requestId` status reconciliation -> `200`/`409`/`410`; Step B transactional `FOR UPDATE` locks on `parent_mandates` & `child_agent_caps`, TTL expiry sweep, `CHILD_CAP_EXCEEDED` / `PARENT_CAP_EXCEEDED` `403` enforcement with sweep commit, `RESERVED` insert with `make_interval`, and PG `23505` race reconciliation -> `201`), `settleHierarchicalReservation`, `releaseHierarchicalReservation`, and `getHierarchicalBudgetStatus`.
+- `web/src/app/api/concordium/reservations/route.ts` (new): isolated `GET` (`?parentId=...`) and `POST` (`seed`, `reserve`, `settle`, `release`, `status`) handler supporting `Idempotency-Key` / `X-Request-Id` headers and body `requestId` / `request_id`.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax check passed on `web/src/lib/reservations.ts` and `web/src/app/api/concordium/reservations/route.ts`.
+- `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox (`EAI_AGAIN`), so local `npm run build` / `typecheck` did not run; Vercel Production deployment on `main` verifies the full TypeScript typecheck and Next.js build.
+
 
 
 
