@@ -11,6 +11,7 @@ export type ReservationStatus =
 
 export interface ReservationRecord {
   reservationId: string;
+  reservation_id: string;
   parentId: string;
   childAgentId: string;
   requestId: string;
@@ -138,6 +139,7 @@ export function parseMicroCcdAmount(
 function mapReservationRow(row: ReservationDbRow): ReservationRecord {
   return {
     reservationId: row.reservation_id,
+    reservation_id: row.reservation_id,
     parentId: row.parent_id,
     childAgentId: row.child_agent_id,
     requestId: row.request_id,
@@ -159,7 +161,7 @@ async function reconcileByRequestId(
   requestId: string,
 ): Promise<ReservationOpResult | null> {
   const existingRes = await pool.query<ReservationDbRow>(
-    `SELECT reservation_id, parent_id, child_agent_id, request_id,
+    `SELECT reservation_id::text, parent_id, child_agent_id, request_id,
             amount_minor::text, status, tx_hash, expires_at, created_at, updated_at,
             (expires_at <= NOW()) AS is_expired
      FROM earmark_paypal.reservations
@@ -175,7 +177,7 @@ async function reconcileByRequestId(
       `UPDATE earmark_paypal.reservations
        SET status = 'EXPIRED', updated_at = NOW()
        WHERE reservation_id = $1 AND status = 'RESERVED'
-       RETURNING reservation_id, parent_id, child_agent_id, request_id,
+       RETURNING reservation_id::text, parent_id, child_agent_id, request_id,
                  amount_minor::text, status, tx_hash, expires_at, created_at, updated_at`,
       [existing.reservation_id],
     );
@@ -188,6 +190,7 @@ async function reconcileByRequestId(
       body: {
         ok: false,
         error: "RESERVATION_EXPIRED",
+        errorCode: "RESERVATION_EXPIRED",
         reconciled: true,
         reservation: mapReservationRow(expiredRow),
       },
@@ -212,6 +215,7 @@ async function reconcileByRequestId(
       body: {
         ok: false,
         error: "RESERVATION_EXPIRED",
+        errorCode: "RESERVATION_EXPIRED",
         reconciled: true,
         reservation: mapReservationRow(existing),
       },
@@ -223,6 +227,7 @@ async function reconcileByRequestId(
     body: {
       ok: false,
       error: "RESERVATION_RELEASED",
+      errorCode: "RESERVATION_RELEASED",
       reconciled: true,
       reservation: mapReservationRow(existing),
     },
@@ -404,6 +409,7 @@ export async function createHierarchicalReservation(input: {
           body: {
             ok: false,
             error: "CHILD_CAP_EXCEEDED",
+            errorCode: "CHILD_CAP_EXCEEDED",
             parentId: input.parentId,
             childAgentId: input.childAgentId,
             requestedAmountMinor: input.amountMinor.toString(),
@@ -425,6 +431,7 @@ export async function createHierarchicalReservation(input: {
           body: {
             ok: false,
             error: "PARENT_CAP_EXCEEDED",
+            errorCode: "PARENT_CAP_EXCEEDED",
             parentId: input.parentId,
             childAgentId: input.childAgentId,
             requestedAmountMinor: input.amountMinor.toString(),
@@ -439,12 +446,12 @@ export async function createHierarchicalReservation(input: {
         };
       }
 
-      const reservationId = `resv-${randomUUID()}`;
+      const reservationId = randomUUID();
       const insertedRes = await client.query<ReservationDbRow>(
         `INSERT INTO earmark_paypal.reservations
            (reservation_id, parent_id, child_agent_id, request_id, amount_minor, status, expires_at, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5::bigint, 'RESERVED', NOW() + make_interval(secs => $6::double precision), NOW(), NOW())
-         RETURNING reservation_id, parent_id, child_agent_id, request_id,
+         RETURNING reservation_id::text, parent_id, child_agent_id, request_id,
                    amount_minor::text, status, tx_hash, expires_at, created_at, updated_at`,
         [
           reservationId,
@@ -520,13 +527,13 @@ async function transitionReservation(input: {
       await client.query("BEGIN");
       const lookupRes = await client.query<ReservationDbRow>(
         byId
-          ? `SELECT reservation_id, parent_id, child_agent_id, request_id,
+          ? `SELECT reservation_id::text, parent_id, child_agent_id, request_id,
                     amount_minor::text, status, tx_hash, expires_at, created_at, updated_at,
                     (expires_at <= NOW()) AS is_expired
              FROM earmark_paypal.reservations
-             WHERE reservation_id = $1
+             WHERE reservation_id::text = $1
              FOR UPDATE`
-          : `SELECT reservation_id, parent_id, child_agent_id, request_id,
+          : `SELECT reservation_id::text, parent_id, child_agent_id, request_id,
                     amount_minor::text, status, tx_hash, expires_at, created_at, updated_at,
                     (expires_at <= NOW()) AS is_expired
              FROM earmark_paypal.reservations
@@ -539,7 +546,11 @@ async function transitionReservation(input: {
         await client.query("ROLLBACK");
         return {
           status: 404,
-          body: { ok: false, error: "RESERVATION_NOT_FOUND" },
+          body: {
+            ok: false,
+            error: "RESERVATION_NOT_FOUND",
+            errorCode: "RESERVATION_NOT_FOUND",
+          },
         };
       }
 
@@ -547,8 +558,8 @@ async function transitionReservation(input: {
         const expRes = await client.query<ReservationDbRow>(
           `UPDATE earmark_paypal.reservations
            SET status = 'EXPIRED', updated_at = NOW()
-           WHERE reservation_id = $1
-           RETURNING reservation_id, parent_id, child_agent_id, request_id,
+           WHERE reservation_id::text = $1
+           RETURNING reservation_id::text, parent_id, child_agent_id, request_id,
                      amount_minor::text, status, tx_hash, expires_at, created_at, updated_at`,
           [row.reservation_id],
         );
@@ -558,8 +569,11 @@ async function transitionReservation(input: {
           body: {
             ok: false,
             error: "RESERVATION_EXPIRED",
+            errorCode: "RESERVATION_EXPIRED",
             reconciled: true,
-            reservation: mapReservationRow(expRes.rows[0] ?? { ...row, status: "EXPIRED" }),
+            reservation: mapReservationRow(
+              expRes.rows[0] ?? { ...row, status: "EXPIRED" },
+            ),
           },
         };
       }
@@ -571,6 +585,7 @@ async function transitionReservation(input: {
           body: {
             ok: false,
             error: "RESERVATION_EXPIRED",
+            errorCode: "RESERVATION_EXPIRED",
             reconciled: true,
             reservation: mapReservationRow(row),
           },
@@ -592,14 +607,16 @@ async function transitionReservation(input: {
 
       if (row.status !== "RESERVED") {
         await client.query("ROLLBACK");
+        const errCode =
+          row.status === "RELEASED"
+            ? "RESERVATION_RELEASED"
+            : "RESERVATION_ALREADY_SETTLED";
         return {
           status: 409,
           body: {
             ok: false,
-            error:
-              row.status === "RELEASED"
-                ? "RESERVATION_RELEASED"
-                : "RESERVATION_ALREADY_SETTLED",
+            error: errCode,
+            errorCode: errCode,
             reconciled: true,
             reservation: mapReservationRow(row),
           },
@@ -610,13 +627,13 @@ async function transitionReservation(input: {
         input.target === "SETTLED"
           ? `UPDATE earmark_paypal.reservations
              SET status = 'SETTLED', tx_hash = COALESCE($2, tx_hash), updated_at = NOW()
-             WHERE reservation_id = $1
-             RETURNING reservation_id, parent_id, child_agent_id, request_id,
+             WHERE reservation_id::text = $1
+             RETURNING reservation_id::text, parent_id, child_agent_id, request_id,
                        amount_minor::text, status, tx_hash, expires_at, created_at, updated_at`
           : `UPDATE earmark_paypal.reservations
              SET status = 'RELEASED', updated_at = NOW()
-             WHERE reservation_id = $1
-             RETURNING reservation_id, parent_id, child_agent_id, request_id,
+             WHERE reservation_id::text = $1
+             RETURNING reservation_id::text, parent_id, child_agent_id, request_id,
                        amount_minor::text, status, tx_hash, expires_at, created_at, updated_at`,
         input.target === "SETTLED"
           ? [row.reservation_id, input.txHash?.trim() || null]
@@ -713,7 +730,7 @@ export async function getHierarchicalBudgetStatus(
         [parentId],
       ),
       pool.query<ReservationDbRow>(
-        `SELECT reservation_id, parent_id, child_agent_id, request_id,
+        `SELECT reservation_id::text, parent_id, child_agent_id, request_id,
                 amount_minor::text, status, tx_hash, expires_at, created_at, updated_at
          FROM earmark_paypal.reservations
          WHERE parent_id = $1

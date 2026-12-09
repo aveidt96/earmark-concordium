@@ -10233,6 +10233,7 @@ Changes:
 
 Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax check passed on `web/src/lib/reservations.ts` and `web/src/app/api/concordium/reservations/route.ts`.
+- Live smoke test against `https://earmark-concordium.vercel.app/api/concordium/reservations` after promoting `e2efea2` returned `200` on `seed` and `500 invalid input syntax for type uuid: "resv-..."` on `reserve` because the existing Neon `earmark_paypal.reservations.reservation_id` column is type `UUID`; fixed `web/src/lib/reservations.ts` to generate plain `randomUUID()` values, cast `reservation_id::text` in queries, and include `errorCode` and `reservation_id` response aliases.
 - `node_modules` / `registry.npmjs.org` are unavailable in this VM sandbox (`EAI_AGAIN`), so local `npm run build` / `typecheck` did not run; Vercel Production deployment on `main` verifies the full TypeScript typecheck and Next.js build.
 
 
