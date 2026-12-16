@@ -11,6 +11,7 @@ import {
 } from "../concordium";
 import { isJudgeSandbox } from "../concordium-session";
 import { POLICY_VERSION } from "../concordium-settle-engine";
+import { listOwnerApprovals } from "../payment-adapters/approvals";
 import { executeUnifiedPayment } from "../payment-adapters/executor";
 import { listPaymentAdapters } from "../payment-adapters/registry";
 import { buildMultichainTxUrl } from "../x402-router";
@@ -27,7 +28,8 @@ export interface McpToolDefinition {
     | "earmark_list_rails"
     | "earmark_balance"
     | "earmark_pay"
-    | "earmark_audit_log";
+    | "earmark_audit_log"
+    | "earmark_list_approvals";
   description: string;
   inputSchema: Record<string, unknown>;
 }
@@ -61,7 +63,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "earmark_pay",
     description:
-      "Execute a policy-gated, idempotent payment through Earmark's fail-closed Neon firewall on 'x402-concordium', 'direct-transfer-concordium', or 'evm-erc20-base-sepolia'. Blocked requests halt pre-sign with isError=true and structured policy reason.",
+      "Execute a policy-gated, idempotent payment through Earmark's fail-closed Neon firewall on 'x402-concordium', 'direct-transfer-concordium', or 'evm-erc20-base-sepolia'. Blocked requests halt pre-sign with isError=true and structured policy reason. Step-up human approvals return non-error status='PENDING_APPROVAL' with an approvalId to poll via earmark_list_approvals.",
     inputSchema: {
       type: "object",
       required: ["rail", "requestId"],
@@ -144,6 +146,11 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description:
             "Optional agent decision rationale recorded in the EU AI Act Article 12 audit log.",
         },
+        requireApproval: {
+          type: "boolean",
+          description:
+            "When true, explicitly queues this payment for EU AI Act Article 14 human-in-the-loop operator approval instead of executing immediately.",
+        },
       },
       additionalProperties: false,
     },
@@ -161,6 +168,30 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           maximum: 50,
           default: 10,
           description: "Maximum number of recent records to return (1-50).",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "earmark_list_approvals",
+    description:
+      "Check pending or resolved step-up human-in-the-loop payment approval requests scoped to the authenticated session/mandate (auto-expiring stale pending approvals).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: {
+          type: "string",
+          enum: ["PENDING", "ALL"],
+          default: "ALL",
+          description: "Filter approvals by PENDING or ALL statuses.",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 50,
+          default: 20,
+          description: "Maximum number of approval records to return (1-50).",
         },
       },
       additionalProperties: false,
@@ -442,6 +473,80 @@ async function handleAuditLogTool(
   }
 }
 
+async function handleListApprovalsTool(
+  ownerAddress: string,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  let statusFilter: "PENDING" | "ALL" = "ALL";
+  if (args.status !== undefined) {
+    if (args.status !== "PENDING" && args.status !== "ALL") {
+      return textResult(
+        {
+          error: "INVALID_STATUS_FILTER",
+          detail: "status must be 'PENDING' or 'ALL'.",
+          policyVersion: POLICY_VERSION,
+        },
+        true,
+      );
+    }
+    statusFilter = args.status;
+  }
+
+  let limit = 20;
+  if (args.limit !== undefined) {
+    if (
+      typeof args.limit !== "number" ||
+      !Number.isInteger(args.limit) ||
+      args.limit < 1 ||
+      args.limit > 50
+    ) {
+      return textResult(
+        {
+          error: "INVALID_LIMIT",
+          detail: "limit must be an integer between 1 and 50.",
+          policyVersion: POLICY_VERSION,
+        },
+        true,
+      );
+    }
+    limit = args.limit;
+  }
+
+  let pool: pg.Pool | undefined;
+  try {
+    pool = new pg.Pool({ connectionString: getDatabaseUrl() });
+    const approvals = await listOwnerApprovals(
+      pool,
+      ownerAddress,
+      statusFilter,
+      limit,
+    );
+    return textResult({
+      ok: true,
+      policyVersion: POLICY_VERSION,
+      ownerAddress,
+      filter: statusFilter,
+      count: approvals.length,
+      approvals,
+    });
+  } catch (error) {
+    return textResult(
+      {
+        error: "APPROVALS_LOOKUP_FAILED",
+        detail:
+          error instanceof Error &&
+          !/postgres(ql)?:\/\//i.test(error.message)
+            ? error.message.slice(0, 120)
+            : "Unable to query pending approvals.",
+        policyVersion: POLICY_VERSION,
+      },
+      true,
+    );
+  } finally {
+    await pool?.end().catch(() => {});
+  }
+}
+
 export async function callMcpTool(params: {
   name: string;
   args: Record<string, unknown>;
@@ -480,12 +585,27 @@ export async function callMcpTool(params: {
     return handleAuditLogTool(ownerAddress, args);
   }
 
+  if (name === "earmark_list_approvals") {
+    return handleListApprovalsTool(ownerAddress, args);
+  }
+
   if (name === "earmark_pay") {
     const paymentResult = await executeUnifiedPayment({
       ownerAddress,
       requestUrl,
       rawBody: args,
     });
+    if (paymentResult.status === 202) {
+      return textResult(
+        {
+          ...paymentResult.body,
+          status: "PENDING_APPROVAL",
+          message:
+            "Human approval required before execution. Poll earmark_list_approvals or wait for operator approval.",
+        },
+        false,
+      );
+    }
     const isError = paymentResult.status >= 400;
     return textResult(paymentResult.body, isError);
   }

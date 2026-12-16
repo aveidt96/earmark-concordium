@@ -8,15 +8,27 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-16: Earmark v2 Phase 3A non-blocking Step-Up Human-in-the-Loop
+  (HITL) approvals implemented locally on `feat/v2-hitl-approvals` (unpushed,
+  pending review).** Added `web/src/lib/payment-adapters/approvals.ts`
+  (`earmark_paypal.payment_approvals`, 15-min default TTL auto-expiry),
+  post-policy Step-Up gate in `executor.ts` (`EARMARK_STEP_UP_THRESHOLD_MINOR`
+  or `requireApproval: true` -> HTTP `202 PENDING_APPROVAL` +
+  `PAYMENT_APPROVAL_REQUESTED` with `oversight: "eu-ai-act-article-14"`),
+  operator endpoints (`GET /api/payments/approvals`,
+  `POST /api/payments/approvals/[id]/approve`,
+  `POST /api/payments/approvals/[id]/reject` fail-closed on `/judge`), and 5th
+  MCP tool `earmark_list_approvals` + non-error `PENDING_APPROVAL` handling in
+  `earmark_pay`.
+
 - **2026-12-16: Earmark v2 Phase 2C Base Sepolia USDC adapter
-  (`evm-erc20-base-sepolia`) & cross-rail currency isolation implemented locally
-  on `feat/v2-evm-adapter` (unpushed, pending review).** Added
-  `web/src/lib/payment-adapters/evm-erc20-base-sepolia.ts` (using existing
-  `viem` `2.57.3`), extended `PaymentRailId` and `PaymentQuote.currency`,
-  enforced fail-closed `403 CURRENCY_MISMATCH` in `executor.ts` with
-  `PAYMENT_POLICY_BLOCKED` audit logging and zero external RPC calls, registered
-  all 3 adapters in `registry.ts`, and updated MCP `earmark_pay` schema in
-  `web/src/lib/mcp/tools.ts`.
+  (`evm-erc20-base-sepolia`) & cross-rail currency isolation deployed to `main`
+  (`41dc9dd`).** Added `web/src/lib/payment-adapters/evm-erc20-base-sepolia.ts`
+  (using existing `viem` `2.57.3`), extended `PaymentRailId` and
+  `PaymentQuote.currency`, enforced fail-closed `403 CURRENCY_MISMATCH` in
+  `executor.ts` with `PAYMENT_POLICY_BLOCKED` audit logging and zero external
+  RPC calls, registered all 3 adapters in `registry.ts`, and updated MCP
+  `earmark_pay` schema in `web/src/lib/mcp/tools.ts`.
 
 - **2026-12-16: Earmark v2 Phase 2B zero-dependency Streamable HTTP MCP Server
   (`/api/mcp`) deployed to `main` (`0322445`).** Extracted shared
@@ -10400,4 +10412,24 @@ Changes:
 Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax validation passed on all 7 new/modified `.ts` files.
 - Confirmed zero diffs on `/api/concordium/*`.
+- Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.
+
+### 2026-12-16 — Earmark v2 Phase 3A: Non-Blocking Step-Up HITL Approvals (`feat/v2-hitl-approvals`, unpushed)
+
+Request: Implement non-blocking Step-Up Human-in-the-Loop (HITL) approvals (EU AI Act Article 14 human oversight) across all payment rails and `/api/mcp` on `feat/v2-hitl-approvals` (off `main` `41dc9dd`) without pushing or deploying yet.
+
+Changes:
+- Branch: created `feat/v2-hitl-approvals` off `main` (`41dc9ddf63e0a29b816cf018acf1991447c397b9`).
+- `web/src/lib/payment-adapters/approvals.ts` (new): idempotent `ensureApprovalsTable(pool)` (`earmark_paypal.payment_approvals`), `resolveStepUpThresholdMinor()`, `expireStaleApprovals()`, `createOrGetPendingApproval()` (15-min default TTL, idempotent by `request_id`), `listOwnerApprovals()`, and `resolveOperatorOwnerAddress()` (Cookie or Bearer auth).
+- `web/src/lib/payment-adapters/types.ts`: added optional `requireApproval?: boolean` to `PaymentIntent`.
+- `web/src/lib/payment-adapters/executor.ts`: added `requireApproval` to all 3 rail Zod schemas, internal `approvedApprovalId` bypass parameter, and Step 5b post-policy HITL gate (running strictly after address validation, `CURRENCY_MISMATCH`, `UNAPPROVED_MERCHANT`, and `authorize()`) returning HTTP `202` (`PENDING_APPROVAL`) and logging `PAYMENT_APPROVAL_REQUESTED` (`oversight: "eu-ai-act-article-14"`).
+- `web/src/app/api/payments/approvals/route.ts` (new): authenticated `GET /api/payments/approvals` listing owner-scoped pending/recent approvals with automatic expiry.
+- `web/src/app/api/payments/approvals/[id]/approve/route.ts` (new): authenticated `POST /api/payments/approvals/[id]/approve` (fail-closed `403` on `/judge` unless `ALLOW_JUDGE_APPROVALS === "true"`), locking row `FOR UPDATE`, verifying `PENDING` + unexpired, executing bound `intent_payload` via `executeUnifiedPayment`, updating row to `EXECUTED` with `tx_hash`, and logging `PAYMENT_APPROVAL_GRANTED`.
+- `web/src/app/api/payments/approvals/[id]/reject/route.ts` (new): authenticated `POST /api/payments/approvals/[id]/reject` (fail-closed `403` on `/judge` unless `ALLOW_JUDGE_APPROVALS === "true"`), marking row `REJECTED` with optional `note` and logging `PAYMENT_APPROVAL_REJECTED` with zero funds moved.
+- `web/src/lib/mcp/tools.ts`: added `requireApproval` to `earmark_pay`, mapped HTTP `202` to non-error MCP `PENDING_APPROVAL` guidance, and added 5th MCP tool `earmark_list_approvals`.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax validation passed on all 7 new/modified `.ts` files.
+- Confirmed zero diffs on `/api/concordium/*` and `/api/payments/rails`.
 - Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.

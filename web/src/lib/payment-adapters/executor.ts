@@ -21,6 +21,10 @@ import {
   type Principal,
 } from "../../server/paypal/domain";
 import { authorize } from "../../server/paypal/policy";
+import {
+  createOrGetPendingApproval,
+  resolveStepUpThresholdMinor,
+} from "./approvals";
 import { getPaymentAdapter } from "./registry";
 import {
   PaymentAdapterError,
@@ -38,6 +42,7 @@ const x402ExecuteSchema = z.strictObject({
   allowedCategories: z.array(z.string().min(1).max(64)).min(1).optional(),
   allowedMerchants: z.array(z.string().min(1).max(120)).min(1).optional(),
   decisionSummary: z.string().trim().min(1).max(500).optional(),
+  requireApproval: z.boolean().optional(),
 });
 
 const directTransferExecuteSchema = z.strictObject({
@@ -47,6 +52,7 @@ const directTransferExecuteSchema = z.strictObject({
   amountMicroCcd: minorSchema,
   memo: z.string().trim().min(1).max(256).optional(),
   decisionSummary: z.string().trim().min(1).max(500).optional(),
+  requireApproval: z.boolean().optional(),
 });
 
 const evmErc20BaseSepoliaExecuteSchema = z.strictObject({
@@ -56,6 +62,7 @@ const evmErc20BaseSepoliaExecuteSchema = z.strictObject({
   amountMicroUsdc: minorSchema,
   memo: z.string().trim().min(1).max(256).optional(),
   decisionSummary: z.string().trim().min(1).max(500).optional(),
+  requireApproval: z.boolean().optional(),
 });
 
 export const executePaymentSchema = z.discriminatedUnion("rail", [
@@ -97,8 +104,15 @@ export async function executeUnifiedPayment(params: {
   requestUrl: string;
   rawBody: unknown;
   headerRequestId?: string | null;
+  approvedApprovalId?: string;
 }): Promise<UnifiedPaymentResult> {
-  const { ownerAddress, requestUrl, rawBody, headerRequestId } = params;
+  const {
+    ownerAddress,
+    requestUrl,
+    rawBody,
+    headerRequestId,
+    approvedApprovalId,
+  } = params;
   let pool: pg.Pool | undefined;
 
   try {
@@ -510,6 +524,78 @@ export async function executeUnifiedPayment(params: {
           consumedMinor: mandate.consumedMinor,
           capMinor: mandate.capMinor,
           remainingMinor: remainingBeforeAttempt,
+        },
+      };
+    }
+
+    // 5b. Non-blocking Step-Up HITL gate (EU AI Act Article 14 human oversight).
+    // Runs strictly AFTER address validation, currency isolation, allowlist, and authorize().
+    const stepUpThreshold = resolveStepUpThresholdMinor();
+    const exceedsStepUpThreshold =
+      stepUpThreshold !== null && BigInt(quote.amountMinor) > stepUpThreshold;
+    const explicitStepUp = parsed.data.requireApproval === true;
+
+    if (!approvedApprovalId && (explicitStepUp || exceedsStepUpThreshold)) {
+      const reason = explicitStepUp
+        ? "EXPLICIT_STEP_UP_REQUIRED"
+        : "EXCEEDS_STEP_UP_THRESHOLD";
+      const boundIntentPayload: Record<string, unknown> = {
+        ...parsed.data,
+        requestId,
+      };
+      const { approval, created } = await createOrGetPendingApproval(pool, {
+        requestId,
+        mandateId: mandate.id,
+        ownerAddress,
+        rail,
+        currency: railCurrency,
+        amountMinor: quote.amountMinor,
+        destination: paymentInput.merchantId,
+        intentPayload: boundIntentPayload,
+        reason,
+      });
+
+      if (created) {
+        await pool
+          .query(
+            `INSERT INTO earmark_paypal.audit (mandate_id, attempt_id, action, detail, owner_address)
+             VALUES ($1, NULL, 'PAYMENT_APPROVAL_REQUESTED', $2, $3)`,
+            [
+              mandate.id,
+              JSON.stringify({
+                approvalId: approval.id,
+                requestId,
+                rail,
+                currency: railCurrency,
+                amountMinor: quote.amountMinor,
+                destination: paymentInput.merchantId,
+                reason,
+                expiresAt: approval.expiresAt,
+                policyVersion: POLICY_VERSION,
+                oversight: "eu-ai-act-article-14",
+              }),
+              ownerAddress,
+            ],
+          )
+          .catch(() => {});
+      }
+
+      return {
+        status: 202,
+        body: {
+          ok: false,
+          status: "PENDING_APPROVAL",
+          approvalId: approval.id,
+          approvalStatus: approval.status,
+          requestId,
+          rail,
+          currency: railCurrency,
+          amountMinor: quote.amountMinor,
+          destination: paymentInput.merchantId,
+          reason,
+          expiresAt: approval.expiresAt,
+          policyVersion: POLICY_VERSION,
+          oversight: "eu-ai-act-article-14",
         },
       };
     }

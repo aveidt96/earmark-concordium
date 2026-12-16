@@ -21,6 +21,8 @@ export interface PaymentIntent {
   amountMicroCcd?: string;
   amountMicroUsdc?: string;
   memo?: string;
+  // step-up HITL approval override
+  requireApproval?: boolean;
 }
 
 export interface PaymentQuote {
