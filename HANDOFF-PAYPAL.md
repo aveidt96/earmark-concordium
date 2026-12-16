@@ -8,11 +8,20 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-16: Earmark v2 Phase 2C Base Sepolia USDC adapter
+  (`evm-erc20-base-sepolia`) & cross-rail currency isolation implemented locally
+  on `feat/v2-evm-adapter` (unpushed, pending review).** Added
+  `web/src/lib/payment-adapters/evm-erc20-base-sepolia.ts` (using existing
+  `viem` `2.57.3`), extended `PaymentRailId` and `PaymentQuote.currency`,
+  enforced fail-closed `403 CURRENCY_MISMATCH` in `executor.ts` with
+  `PAYMENT_POLICY_BLOCKED` audit logging and zero external RPC calls, registered
+  all 3 adapters in `registry.ts`, and updated MCP `earmark_pay` schema in
+  `web/src/lib/mcp/tools.ts`.
+
 - **2026-12-16: Earmark v2 Phase 2B zero-dependency Streamable HTTP MCP Server
-  (`/api/mcp`) implemented locally on `feat/v2-mcp-server` (unpushed, pending
-  review).** Extracted shared `executeUnifiedPayment()` into
-  `web/src/lib/payment-adapters/executor.ts` (reused by both
-  `POST /api/payments/execute` and MCP `earmark_pay`), added
+  (`/api/mcp`) deployed to `main` (`0322445`).** Extracted shared
+  `executeUnifiedPayment()` into `web/src/lib/payment-adapters/executor.ts`
+  (reused by both `POST /api/payments/execute` and MCP `earmark_pay`), added
   `web/src/lib/mcp/tools.ts` (4 strict JSON Schema tools: `earmark_list_rails`,
   `earmark_balance`, `earmark_pay`, `earmark_audit_log`), and added
   `web/src/app/api/mcp/route.ts` (`GET /api/mcp` manifest + `POST /api/mcp`
@@ -10372,4 +10381,23 @@ Changes:
 Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax validation passed on all 4 new/modified `.ts` files (`executor.ts`, `api/payments/execute/route.ts`, `lib/mcp/tools.ts`, `api/mcp/route.ts`).
 - Confirmed zero diffs on existing `/api/concordium/*` routes.
+- Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.
+
+### 2026-12-16 — Earmark v2 Phase 2C: Base Sepolia USDC Adapter (`evm-erc20-base-sepolia`) & Cross-Rail Currency Isolation (`feat/v2-evm-adapter`, unpushed)
+
+Request: Add Adapter #3 (`evm-erc20-base-sepolia` — Base Sepolia USDC ERC-20 via `viem`), enforce cross-rail currency isolation (`403 CURRENCY_MISMATCH`) in `executor.ts`, wire into `registry.ts` and MCP `earmark_pay`, and verify locally without pushing or deploying yet.
+
+Changes:
+- Branch: created `feat/v2-evm-adapter` off `main` (`0322445ec51a9de87c7316e40bf26553723a19ac`). Confirmed `viem: "2.57.3"` is already present in `web/package.json` (no package changes needed).
+- `web/src/lib/payment-adapters/types.ts`: extended `PaymentRailId` with `"evm-erc20-base-sepolia"`, added `amountMicroUsdc` to `PaymentIntent`, and added `currency` + `description` to `PaymentQuote`.
+- `web/src/lib/payment-adapters/x402-concordium.ts` & `web/src/lib/payment-adapters/direct-transfer-concordium.ts`: added `currency: "CCD"` to `PaymentQuote`.
+- `web/src/lib/payment-adapters/evm-erc20-base-sepolia.ts` (new): implemented `evmErc20BaseSepoliaAdapter` (`eip155:84532`, `USDC`, `gasSponsored: false`, `supportsMemo: true`, `requiresAllowlist: true`, env overrides `EVM_BASE_SEPOLIA_RPC_URL` / `EVM_BASE_SEPOLIA_USDC_ADDRESS`, `validateEvmRecipientAddress` rejecting `eip155:` prefixes, malformed hex, zero address `0x0000...0000`, and invalid mixed-case EIP-55 checksums pre-sign, case-insensitive EIP-55 normalized allowlist verification, fail-closed `503 RAIL_NOT_CONFIGURED` if `EVM_AGENT_PRIVATE_KEY` is unset, and `viem` ERC-20 `transfer(address,uint256)` execution with receipt confirmation and `https://sepolia.basescan.org/tx/${txHash}`).
+- `web/src/lib/payment-adapters/registry.ts`: registered `evmErc20BaseSepoliaAdapter` so `GET /api/payments/rails` and MCP `earmark_list_rails` expose all 3 rails.
+- `web/src/lib/payment-adapters/executor.ts`: added `evm-erc20-base-sepolia` Zod schema, `resolveMandateCurrency()` (mapping legacy `'USD'` on Concordium/`judge-sandbox` mandates to `'CCD'` so Concordium rails keep working while blocking `USDC`), and pre-sign `403 CURRENCY_MISMATCH` enforcement writing `PAYMENT_POLICY_BLOCKED` to `earmark_paypal.audit` with zero external RPC calls.
+- `web/src/lib/mcp/tools.ts`: added `"evm-erc20-base-sepolia"` to `earmark_pay` `rail` enum, added `amountMicroUsdc`, and updated `recipientAddress` minLength (`42`) and description for both Concordium Base58 and EVM `0x` addresses.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax validation passed on all 7 new/modified `.ts` files.
+- Confirmed zero diffs on `/api/concordium/*`.
 - Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.

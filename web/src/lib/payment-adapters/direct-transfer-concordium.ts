@@ -103,6 +103,7 @@ export const directTransferConcordiumAdapter: PaymentAdapter = {
       rail: "direct-transfer-concordium",
       network: CONCORDIUM_TESTNET_CAIP2,
       asset: CCD_ASSET_IDENTIFIER,
+      currency: "CCD",
       amountMinor: amountRaw,
       destination: addrCheck.normalized,
       ...(memo ? { memo: memo.slice(0, 256) } : {}),

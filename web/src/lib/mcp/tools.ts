@@ -61,14 +61,18 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "earmark_pay",
     description:
-      "Execute a policy-gated, idempotent payment through Earmark's fail-closed Neon firewall on either 'x402-concordium' or 'direct-transfer-concordium'. Blocked requests halt pre-sign with isError=true and structured policy reason.",
+      "Execute a policy-gated, idempotent payment through Earmark's fail-closed Neon firewall on 'x402-concordium', 'direct-transfer-concordium', or 'evm-erc20-base-sepolia'. Blocked requests halt pre-sign with isError=true and structured policy reason.",
     inputSchema: {
       type: "object",
       required: ["rail", "requestId"],
       properties: {
         rail: {
           type: "string",
-          enum: ["x402-concordium", "direct-transfer-concordium"],
+          enum: [
+            "x402-concordium",
+            "direct-transfer-concordium",
+            "evm-erc20-base-sepolia",
+          ],
           description: "Target payment adapter rail.",
         },
         requestId: {
@@ -111,10 +115,10 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         recipientAddress: {
           type: "string",
-          minLength: 50,
+          minLength: 42,
           maxLength: 50,
           description:
-            "Bare 50-character Base58 Concordium address without ccd:<chain-id>: prefix (required for rail='direct-transfer-concordium').",
+            "Bare 50-character Base58 Concordium address without ccd:<chain-id>: prefix (for rail='direct-transfer-concordium') OR bare 42-character 0x EVM address without eip155: prefix (for rail='evm-erc20-base-sepolia').",
         },
         amountMicroCcd: {
           type: "string",
@@ -122,11 +126,17 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description:
             "Positive integer microCCD amount string (required for rail='direct-transfer-concordium').",
         },
+        amountMicroUsdc: {
+          type: "string",
+          pattern: "^[1-9][0-9]{0,17}$",
+          description:
+            "Positive integer microUSDC amount string with 6 decimals, e.g. '1000000' = 1.00 USDC (required for rail='evm-erc20-base-sepolia').",
+        },
         memo: {
           type: "string",
           maxLength: 256,
           description:
-            "Optional human-readable memo recorded in the audit trail (supported on rail='direct-transfer-concordium').",
+            "Optional human-readable memo recorded in the audit trail (supported on 'direct-transfer-concordium' and 'evm-erc20-base-sepolia').",
         },
         decisionSummary: {
           type: "string",

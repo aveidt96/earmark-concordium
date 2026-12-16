@@ -1,4 +1,7 @@
-export type PaymentRailId = "x402-concordium" | "direct-transfer-concordium";
+export type PaymentRailId =
+  | "x402-concordium"
+  | "direct-transfer-concordium"
+  | "evm-erc20-base-sepolia";
 
 export interface PaymentIntent {
   rail: PaymentRailId;
@@ -13,9 +16,10 @@ export interface PaymentIntent {
   allowedCategories?: string[];
   allowedMerchants?: string[];
   decisionSummary?: string;
-  // direct-transfer-concordium fields
+  // direct-transfer-concordium & evm-erc20-base-sepolia fields
   recipientAddress?: string;
   amountMicroCcd?: string;
+  amountMicroUsdc?: string;
   memo?: string;
 }
 
@@ -23,8 +27,10 @@ export interface PaymentQuote {
   rail: PaymentRailId;
   network: string;
   asset: string;
+  currency: string;
   amountMinor: string;
   destination: string;
+  description?: string;
   category?: string;
   toolId?: string;
   toolName?: string;

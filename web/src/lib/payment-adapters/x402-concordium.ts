@@ -137,6 +137,7 @@ export const x402ConcordiumAdapter: PaymentAdapter = {
       rail: "x402-concordium",
       network: requirements.network || config.network,
       asset: requirements.asset || config.asset,
+      currency: "CCD",
       amountMinor: requirements.amount,
       destination: requirements.payTo,
       ...(effectiveCategory ? { category: effectiveCategory } : {}),

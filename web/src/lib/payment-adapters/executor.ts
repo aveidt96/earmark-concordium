@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
+import { CONCORDIUM_ADDRESS_REGEX } from "@x402/concordium";
 import { z } from "zod";
 import {
   ensureOwnerAddressColumns,
@@ -48,10 +49,36 @@ const directTransferExecuteSchema = z.strictObject({
   decisionSummary: z.string().trim().min(1).max(500).optional(),
 });
 
+const evmErc20BaseSepoliaExecuteSchema = z.strictObject({
+  rail: z.literal("evm-erc20-base-sepolia"),
+  requestId: z.string().trim().min(1).max(128).optional(),
+  recipientAddress: z.string().trim().min(1).max(120),
+  amountMicroUsdc: minorSchema,
+  memo: z.string().trim().min(1).max(256).optional(),
+  decisionSummary: z.string().trim().min(1).max(500).optional(),
+});
+
 export const executePaymentSchema = z.discriminatedUnion("rail", [
   x402ExecuteSchema,
   directTransferExecuteSchema,
+  evmErc20BaseSepoliaExecuteSchema,
 ]);
+
+function resolveMandateCurrency(
+  mandateCurrency: string,
+  ownerAddress: string,
+): string {
+  const upper = mandateCurrency.trim().toUpperCase();
+  // Legacy 001_sandbox.sql CHECK constraint stored 'USD' for Concordium CCD mandates.
+  if (
+    upper === "USD" &&
+    (ownerAddress === "judge-sandbox" ||
+      CONCORDIUM_ADDRESS_REGEX.test(ownerAddress))
+  ) {
+    return "CCD";
+  }
+  return upper;
+}
 
 function safeErrorMessage(error: unknown, fallback: string): string {
   if (!(error instanceof Error)) return fallback;
@@ -270,25 +297,41 @@ export async function executeUnifiedPayment(params: {
               ? { decisionSummary: parsed.data.decisionSummary }
               : {}),
           }
-        : {
-            rail: "direct-transfer-concordium",
-            requestId,
-            ownerAddress,
-            requestUrl,
-            recipientAddress: parsed.data.recipientAddress,
-            amountMicroCcd: parsed.data.amountMicroCcd,
-            ...(parsed.data.memo ? { memo: parsed.data.memo } : {}),
-            ...(parsed.data.decisionSummary
-              ? { decisionSummary: parsed.data.decisionSummary }
-              : {}),
-          };
+        : parsed.data.rail === "direct-transfer-concordium"
+          ? {
+              rail: "direct-transfer-concordium",
+              requestId,
+              ownerAddress,
+              requestUrl,
+              recipientAddress: parsed.data.recipientAddress,
+              amountMicroCcd: parsed.data.amountMicroCcd,
+              ...(parsed.data.memo ? { memo: parsed.data.memo } : {}),
+              ...(parsed.data.decisionSummary
+                ? { decisionSummary: parsed.data.decisionSummary }
+                : {}),
+            }
+          : {
+              rail: "evm-erc20-base-sepolia",
+              requestId,
+              ownerAddress,
+              requestUrl,
+              recipientAddress: parsed.data.recipientAddress,
+              amountMicroUsdc: parsed.data.amountMicroUsdc,
+              ...(parsed.data.memo ? { memo: parsed.data.memo } : {}),
+              ...(parsed.data.decisionSummary
+                ? { decisionSummary: parsed.data.decisionSummary }
+                : {}),
+            };
 
     // 3. Quote payment via selected adapter (pre-sign).
     const quote = await adapter.quote(intent);
 
-    // direct-transfer-concordium strictly enforces Neon approved_merchants (fail-closed).
+    // Direct transfer rails strictly enforce Neon approved_merchants (fail-closed).
     let allowedMerchants: string[];
-    if (rail === "direct-transfer-concordium") {
+    if (
+      rail === "direct-transfer-concordium" ||
+      rail === "evm-erc20-base-sepolia"
+    ) {
       allowedMerchants = dbMerchants;
     } else {
       const config = getConcordiumConfig();
@@ -300,6 +343,7 @@ export async function executeUnifiedPayment(params: {
     const recordBlockedAudit = async (
       reasonCode: string,
       detailNote?: string,
+      extraFields?: Record<string, unknown>,
     ) => {
       const detail = JSON.stringify({
         rail,
@@ -312,6 +356,7 @@ export async function executeUnifiedPayment(params: {
         category: quote.category ?? null,
         memo: quote.memo ?? null,
         reason: reasonCode,
+        ...(extraFields ?? {}),
         decisionSummary:
           detailNote ??
           intent.decisionSummary ??
@@ -325,6 +370,39 @@ export async function executeUnifiedPayment(params: {
         )
         .catch(() => {});
     };
+
+    // 3b. Cross-rail currency isolation (pre-sign, zero external RPC calls).
+    const mandateCurrency = resolveMandateCurrency(
+      mandateRow.currency,
+      ownerAddress,
+    );
+    const railCurrency = quote.currency.trim().toUpperCase();
+    if (mandateCurrency !== railCurrency) {
+      const mismatchDetail = `Mandate currency (${mandateCurrency}) does not match rail currency (${railCurrency}) for ${rail}.`;
+      await recordBlockedAudit("CURRENCY_MISMATCH", mismatchDetail, {
+        mandateCurrency,
+        railCurrency,
+      });
+      return {
+        status: 403,
+        body: {
+          error: "CURRENCY_MISMATCH",
+          detail: mismatchDetail,
+          rail,
+          mandateCurrency,
+          railCurrency,
+          requestId,
+          policyVersion: POLICY_VERSION,
+          network: quote.network,
+          destination: quote.destination,
+          amountMinor: quote.amountMinor,
+          mandateId: mandateRow.id,
+          consumedMinor: mandateRow.consumed_minor,
+          capMinor: mandateRow.cap_minor,
+          remainingMinor: remainingBeforeAttempt,
+        },
+      };
+    }
 
     // 4. Adapter destination verification (pre-sign, fail-closed).
     const destinationCheck = adapter.verifyDestination(
