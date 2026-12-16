@@ -8,12 +8,18 @@ export interface ConcordiumBalanceSnapshot {
   concordiumAgentId: string;
   agentAddress: string;
   agentBalanceMicroCcd: string | null;
+  sponsorAddress?: string;
+  sponsorBalanceMicroCcd?: string;
+  sponsorLowGas?: boolean;
   userAddress: string | null;
   userBalanceMicroCcd: string | null;
   availableAllowanceMicroCcd?: string;
   mandate: {
+    id?: string;
     consumedMinor: string;
     capMinor: string;
+    perTransactionMinor?: string;
+    expiresAt?: string;
   };
 }
 

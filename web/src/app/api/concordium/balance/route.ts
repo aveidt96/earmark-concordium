@@ -6,6 +6,8 @@ import {
   getConcordiumAccountBalanceMicroCcd,
   getDatabaseUrl,
   getPublicConcordiumAgentInfo,
+  getPublicConcordiumSponsorAddress,
+  isSponsorLowGas,
   transferFromAgentAccountMicroCcd,
   verifyFinalizedCcdTransfer,
 } from "../../../../lib/concordium";
@@ -55,46 +57,69 @@ export async function GET() {
     const ownerAddress = await getAuthenticatedOwnerAddress();
     const judgeSandbox = isJudgeSandbox(ownerAddress);
     const { concordiumAgentId, agentAddress } = getPublicConcordiumAgentInfo();
+    const sponsorAddress = getPublicConcordiumSponsorAddress();
 
     let agentBalanceMicroCcd: string | null = null;
     let userBalanceMicroCcd: string | null = null;
-    try {
-      const [agentBal, userBal] = await Promise.all([
-        agentAddress && CONCORDIUM_ADDRESS_REGEX.test(agentAddress)
-          ? getConcordiumAccountBalanceMicroCcd(agentAddress)
-          : Promise.resolve(null),
-        ownerAddress && !judgeSandbox
-          ? getConcordiumAccountBalanceMicroCcd(ownerAddress)
-          : Promise.resolve(null),
-      ]);
-      agentBalanceMicroCcd = agentBal;
-      userBalanceMicroCcd = userBal;
-    } catch {
-      // Keep non-fatal fallback if gRPC node is temporarily unreachable.
+    let sponsorBalanceMicroCcd = "0";
+    let sponsorLowGas = false;
+
+    const [agentResult, userResult, sponsorResult] = await Promise.allSettled([
+      agentAddress && CONCORDIUM_ADDRESS_REGEX.test(agentAddress)
+        ? getConcordiumAccountBalanceMicroCcd(agentAddress)
+        : Promise.resolve(null),
+      ownerAddress && !judgeSandbox
+        ? getConcordiumAccountBalanceMicroCcd(ownerAddress)
+        : Promise.resolve(null),
+      sponsorAddress && CONCORDIUM_ADDRESS_REGEX.test(sponsorAddress)
+        ? getConcordiumAccountBalanceMicroCcd(sponsorAddress)
+        : Promise.resolve(null),
+    ]);
+
+    if (agentResult.status === "fulfilled") {
+      agentBalanceMicroCcd = agentResult.value;
+    }
+    if (userResult.status === "fulfilled") {
+      userBalanceMicroCcd = userResult.value;
+    }
+    if (sponsorResult.status === "fulfilled" && sponsorResult.value !== null) {
+      sponsorBalanceMicroCcd = sponsorResult.value;
+      sponsorLowGas = isSponsorLowGas(sponsorBalanceMicroCcd);
     }
 
+    let mandateId: string | null = null;
     let consumedMinor = "0";
     let capMinor = "0";
+    let perTransactionMinor: string | null = null;
+    let expiresAt: string | null = null;
 
     if (ownerAddress) {
       try {
         pool = new pg.Pool({ connectionString: getDatabaseUrl() });
         await ensureOwnerAddressColumns(pool);
         const res = await pool.query<{
+          id: string;
           status: string;
           consumed_minor: string;
           cap_minor: string;
+          per_transaction_minor: string;
+          expires_at: Date;
         }>(
-          `SELECT status, consumed_minor::text, cap_minor::text
+          `SELECT id::text, status, consumed_minor::text, cap_minor::text,
+                  per_transaction_minor::text, expires_at
            FROM earmark_paypal.mandates
            WHERE owner_address = $1
            ORDER BY created_at DESC
            LIMIT 1`,
           [ownerAddress],
         );
-        if (res.rows[0] && res.rows[0].status !== "CLOSED") {
-          consumedMinor = res.rows[0].consumed_minor;
-          capMinor = res.rows[0].cap_minor;
+        const row = res.rows[0];
+        if (row && row.status === "ACTIVE") {
+          mandateId = row.id;
+          consumedMinor = row.consumed_minor;
+          capMinor = row.cap_minor;
+          perTransactionMinor = row.per_transaction_minor;
+          expiresAt = row.expires_at.toISOString();
         }
       } catch {
         // Default new or unreachable wallet to 0.0000 CCD.
@@ -115,12 +140,18 @@ export async function GET() {
         concordiumAgentId,
         agentAddress,
         agentBalanceMicroCcd,
+        sponsorAddress,
+        sponsorBalanceMicroCcd,
+        sponsorLowGas,
         userAddress: ownerAddress,
         userBalanceMicroCcd,
         availableAllowanceMicroCcd,
         mandate: {
+          ...(mandateId ? { id: mandateId } : {}),
           consumedMinor,
           capMinor,
+          ...(perTransactionMinor ? { perTransactionMinor } : {}),
+          ...(expiresAt ? { expiresAt } : {}),
         },
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },

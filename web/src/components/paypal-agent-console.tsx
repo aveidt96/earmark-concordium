@@ -91,6 +91,17 @@ function PurchasingConversation({
   const [walletOpen, setWalletOpen] = useState(false);
   const [walletExtensionMissing, setWalletExtensionMissing] = useState(false);
   const [allotCcd, setAllotCcd] = useState("100");
+  const [rotateOpen, setRotateOpen] = useState(false);
+  const [rotateCapCcd, setRotateCapCcd] = useState("10");
+  const [rotatePerTxCcd, setRotatePerTxCcd] = useState("");
+  const [rotateExpiryDays, setRotateExpiryDays] = useState<"7" | "30" | "90">(
+    "30",
+  );
+  const [rotateBusy, setRotateBusy] = useState(false);
+  const [rotateStatus, setRotateStatus] = useState<{
+    tone: "ok" | "error";
+    text: string;
+  } | null>(null);
   const walletMenuRef = useRef<HTMLDivElement | null>(null);
 
   const refreshBalance = useCallback(() => {
@@ -334,6 +345,141 @@ function PurchasingConversation({
       setWalletNote("Defund cancelled or failed.");
     } finally {
       setWalletBusy(false);
+    }
+  }
+
+  function openRotateModal() {
+    if (judgeSandboxSession || !walletAddress) return;
+    if (balance?.mandate.capMinor && /^\d+$/.test(balance.mandate.capMinor)) {
+      const capBig = BigInt(balance.mandate.capMinor);
+      if (capBig > 0n) {
+        setRotateCapCcd(formatMicroCcdInput(balance.mandate.capMinor));
+      }
+    }
+    if (
+      balance?.mandate.perTransactionMinor &&
+      /^\d+$/.test(balance.mandate.perTransactionMinor)
+    ) {
+      setRotatePerTxCcd(
+        formatMicroCcdInput(balance.mandate.perTransactionMinor),
+      );
+    } else {
+      setRotatePerTxCcd("");
+    }
+    setRotateStatus(null);
+    setRotateOpen(true);
+  }
+
+  async function handleRotateMandate() {
+    if (judgeSandboxSession || !walletAddress || rotateBusy) return;
+    const capMicro = parseCcdToMicroCcd(rotateCapCcd);
+    if (!capMicro) {
+      setRotateStatus({
+        tone: "error",
+        text: "Enter a positive mandate cap in CCD (up to 6 decimals).",
+      });
+      return;
+    }
+    let perTxMicro: bigint | undefined;
+    if (rotatePerTxCcd.trim()) {
+      const parsedPerTx = parseCcdToMicroCcd(rotatePerTxCcd);
+      if (!parsedPerTx) {
+        setRotateStatus({
+          tone: "error",
+          text: "Per-transaction cap must be a positive CCD amount.",
+        });
+        return;
+      }
+      if (parsedPerTx > capMicro) {
+        setRotateStatus({
+          tone: "error",
+          text: "Per-transaction cap cannot exceed the total mandate cap.",
+        });
+        return;
+      }
+      perTxMicro = parsedPerTx;
+    }
+
+    const days = Number(rotateExpiryDays);
+    const expiresAt = new Date(
+      Date.now() + days * 24 * 60 * 60 * 1000,
+    ).toISOString();
+
+    setRotateBusy(true);
+    setRotateStatus(null);
+    try {
+      const res = await fetch("/api/concordium/mandates/rotate", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          capMinor: capMicro.toString(),
+          ...(perTxMicro ? { perTransactionMinor: perTxMicro.toString() } : {}),
+          expiresAt,
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        previousMandateId?: string | null;
+        newMandateId?: string;
+        availableAllowanceMicroCcd?: string;
+        mandate?: {
+          id: string;
+          capMinor: string;
+          consumedMinor: string;
+          perTransactionMinor: string;
+          expiresAt: string;
+        };
+      } | null;
+
+      if (!res.ok || !body?.ok) {
+        setRotateStatus({
+          tone: "error",
+          text: body?.error || "Failed to rotate spending mandate.",
+        });
+        return;
+      }
+
+      if (body.mandate) {
+        const nextMandate = body.mandate;
+        const nextAllowance =
+          body.availableAllowanceMicroCcd ?? nextMandate.capMinor;
+        setBalance((prev) =>
+          prev
+            ? {
+                ...prev,
+                availableAllowanceMicroCcd: nextAllowance,
+                mandate: {
+                  id: nextMandate.id,
+                  capMinor: nextMandate.capMinor,
+                  consumedMinor: nextMandate.consumedMinor,
+                  perTransactionMinor: nextMandate.perTransactionMinor,
+                  expiresAt: nextMandate.expiresAt,
+                },
+              }
+            : prev,
+        );
+      }
+
+      const nextShort = body.newMandateId
+        ? body.newMandateId.slice(0, 8)
+        : "new";
+      const prevShort = body.previousMandateId
+        ? `${body.previousMandateId.slice(0, 8)} → `
+        : "";
+      setRotateStatus({
+        tone: "ok",
+        text: `Rotated mandate (${prevShort}${nextShort}) to ${rotateCapCcd.trim()} CCD.`,
+      });
+      refreshAudit();
+    } catch {
+      setRotateStatus({
+        tone: "error",
+        text: "Network error while rotating mandate.",
+      });
+    } finally {
+      setRotateBusy(false);
     }
   }
 
@@ -946,6 +1092,38 @@ function PurchasingConversation({
             )}
           </div>
         </header>
+        {balance?.sponsorLowGas === true && (
+          <div
+            role="status"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "8px",
+              padding: "10px 14px",
+              marginBottom: "14px",
+              borderRadius: "14px",
+              border: "1px solid #e6c68a",
+              background: "#fff9ec",
+              color: "#7a4e0c",
+              fontSize: "12.5px",
+              lineHeight: 1.45,
+            }}
+          >
+            <span>
+              <strong>Sponsor gas low:</strong>{" "}
+              {formatCcdFromMicro(balance.sponsorBalanceMicroCcd)} remaining on{" "}
+              <code style={{ fontFamily: "var(--font-mono)", fontSize: "11.5px" }}>
+                {balance.sponsorAddress
+                  ? shortConcordium(balance.sponsorAddress, 6, 4)
+                  : "sponsor wallet"}
+              </code>{" "}
+              (below 5.0000 CCD threshold). Top up Testnet CCD to keep sponsored
+              x402 settlements active.
+            </span>
+          </div>
+        )}
         <section
           className="norway-budget"
           aria-label={
@@ -968,19 +1146,39 @@ function PurchasingConversation({
                     ? "LOCAL EVALUATION LIMITS"
                     : "RECORDED SANDBOX MANDATE"}
             </h3>
-            <Badge
-              tone={
-                publicResearch && !walletAddress ? "warning" : "success"
-              }
-            >
-              {publicResearch
-                ? walletAddress
-                  ? "x402 Settlement Ready"
-                  : "Wallet Locked"
-                : chatMode
-                  ? "Evaluation only"
-                  : "Completed"}
-            </Badge>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+              {publicResearch && walletAddress && !judgeSandboxSession && (
+                <button
+                  type="button"
+                  onClick={openRotateModal}
+                  style={{
+                    background: "#f3f4f1",
+                    color: "#11161c",
+                    border: "1px solid #d5d8d0",
+                    borderRadius: "999px",
+                    padding: "4px 10px",
+                    fontSize: "11.5px",
+                    fontWeight: 500,
+                    cursor: "pointer",
+                  }}
+                >
+                  Update / Rotate Cap
+                </button>
+              )}
+              <Badge
+                tone={
+                  publicResearch && !walletAddress ? "warning" : "success"
+                }
+              >
+                {publicResearch
+                  ? walletAddress
+                    ? "x402 Settlement Ready"
+                    : "Wallet Locked"
+                  : chatMode
+                    ? "Evaluation only"
+                    : "Completed"}
+              </Badge>
+            </div>
           </div>
           {publicResearch ? (
             <div className="norway-budget-main">
@@ -1001,6 +1199,156 @@ function PurchasingConversation({
                   ? "Balance authorized for autonomous Concordium x402 settlements."
                   : "Connect Concordium Wallet to unlock your vault."}
               </p>
+              {rotateOpen && walletAddress && !judgeSandboxSession && (
+                <div
+                  role="dialog"
+                  aria-label="Update or Rotate Spending Cap"
+                  style={{
+                    marginTop: "12px",
+                    padding: "14px",
+                    borderRadius: "14px",
+                    border: "1px solid #e4e6e0",
+                    background: "#f9f9f7",
+                    display: "grid",
+                    gap: "10px",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "8px",
+                    }}
+                  >
+                    <strong style={{ fontSize: "13px", fontWeight: 600, color: "#11161c" }}>
+                      Rotate Immutable Mandate Cap
+                    </strong>
+                    <button
+                      type="button"
+                      aria-label="Close rotate cap panel"
+                      onClick={() => setRotateOpen(false)}
+                      style={{
+                        background: "#fff",
+                        border: "1px solid #e4e6e0",
+                        borderRadius: "999px",
+                        width: "24px",
+                        height: "24px",
+                        fontSize: "14px",
+                        lineHeight: 1,
+                        color: "#5b6470",
+                        cursor: "pointer",
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <p style={{ margin: 0, fontSize: "12px", color: "#5b6470", lineHeight: 1.45 }}>
+                    Revokes your current active mandate and issues a new immutable
+                    mandate in one atomic PostgreSQL transaction.
+                  </p>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+                      gap: "8px",
+                    }}
+                  >
+                    <label style={{ display: "grid", gap: "4px", fontSize: "11.5px", color: "#5b6470" }}>
+                      <span>New Cap (CCD)</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={rotateCapCcd}
+                        onChange={(e) => setRotateCapCcd(e.target.value)}
+                        placeholder="10"
+                        style={{
+                          background: "#fff",
+                          border: "1px solid #d5d8d0",
+                          borderRadius: "8px",
+                          padding: "6px 8px",
+                          fontSize: "12.5px",
+                          fontFamily: "var(--font-mono)",
+                          color: "#11161c",
+                        }}
+                      />
+                    </label>
+                    <label style={{ display: "grid", gap: "4px", fontSize: "11.5px", color: "#5b6470" }}>
+                      <span>Per-Tx Cap (CCD, optional)</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={rotatePerTxCcd}
+                        onChange={(e) => setRotatePerTxCcd(e.target.value)}
+                        placeholder="Same as cap"
+                        style={{
+                          background: "#fff",
+                          border: "1px solid #d5d8d0",
+                          borderRadius: "8px",
+                          padding: "6px 8px",
+                          fontSize: "12.5px",
+                          fontFamily: "var(--font-mono)",
+                          color: "#11161c",
+                        }}
+                      />
+                    </label>
+                    <label style={{ display: "grid", gap: "4px", fontSize: "11.5px", color: "#5b6470" }}>
+                      <span>Expiry</span>
+                      <select
+                        value={rotateExpiryDays}
+                        onChange={(e) =>
+                          setRotateExpiryDays(
+                            e.target.value as "7" | "30" | "90",
+                          )
+                        }
+                        style={{
+                          background: "#fff",
+                          border: "1px solid #d5d8d0",
+                          borderRadius: "8px",
+                          padding: "6px 8px",
+                          fontSize: "12.5px",
+                          color: "#11161c",
+                        }}
+                      >
+                        <option value="7">7 days</option>
+                        <option value="30">30 days</option>
+                        <option value="90">90 days</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      disabled={rotateBusy}
+                      onClick={() => void handleRotateMandate()}
+                      style={{
+                        background: "#0d131a",
+                        color: "#fff",
+                        border: "1px solid #0d131a",
+                        borderRadius: "10px",
+                        padding: "7px 14px",
+                        fontSize: "12.5px",
+                        fontWeight: 500,
+                        cursor: rotateBusy ? "not-allowed" : "pointer",
+                        opacity: rotateBusy ? 0.6 : 1,
+                      }}
+                    >
+                      {rotateBusy ? "Rotating…" : "Confirm Mandate Rotation"}
+                    </button>
+                    {rotateStatus && (
+                      <span
+                        style={{
+                          fontSize: "12px",
+                          color:
+                            rotateStatus.tone === "ok" ? "#0e7a5a" : "#b42318",
+                        }}
+                      >
+                        {rotateStatus.text}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           ) : chatMode && !judgeSandbox ? (
             <div className="norway-budget-main">

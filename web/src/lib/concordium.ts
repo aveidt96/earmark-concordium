@@ -181,6 +181,22 @@ export function getPublicConcordiumAgentInfo(): {
   return { concordiumAgentId, agentAddress, explorerBase };
 }
 
+export const SPONSOR_LOW_GAS_THRESHOLD_MICRO_CCD = 5_000_000n;
+
+export function getPublicConcordiumSponsorAddress(): string {
+  ensureEnvLoaded();
+  return process.env.CONCORDIUM_SPONSOR_ADDRESS?.trim() || "";
+}
+
+export function isSponsorLowGas(
+  balanceMicroCcd: string | null | undefined,
+): boolean {
+  if (!balanceMicroCcd || !/^\d+$/.test(balanceMicroCcd)) {
+    return false;
+  }
+  return BigInt(balanceMicroCcd) < SPONSOR_LOW_GAS_THRESHOLD_MICRO_CCD;
+}
+
 export async function getConcordiumAccountBalanceMicroCcd(
   address: string,
 ): Promise<string> {

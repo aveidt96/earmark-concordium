@@ -8,6 +8,18 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-16: Earmark v2 Phase 1 ops hardening implemented locally on branch
+  `feat/v2-ops-hardening` (unpushed, pending review).** Preserved hackathon
+  submission `ac26158654121823230c0e5d51adc199564552d4` with annotated tag
+  `v1.0-hackathon-submission` (local, unpushed). Added live sponsor gas health
+  monitoring (`sponsorAddress`, `sponsorBalanceMicroCcd`, `sponsorLowGas` < 5
+  CCD) in `GET /api/concordium/balance`, new `GET /api/health` endpoint
+  checking Neon DB, agent wallet, and sponsor gas threshold, atomic
+  `POST /api/concordium/mandates/rotate` respecting `MANDATE_POLICY_IMMUTABLE`
+  (`REVOKED` -> new `ACTIVE` + `approved_merchants` carry-over +
+  `MANDATE_ROTATED` audit row), and dashboard `sponsorLowGas` warning banner +
+  "Update / Rotate Cap" panel.
+
 - **2026-12-08: Per-intent frontend `requestId` & `Idempotency-Key` retry wiring
   deployed on `main`.** Updated `web/src/components/concordium-settle.tsx`,
   `web/src/components/x402-tools-drawer.tsx`, and
@@ -10284,3 +10296,21 @@ Changes:
 
 Checks and limitations:
 - Verified zero em dashes in `README.md` and confirmed no application code, SQL migrations, `/judge` locks, or rollback refs were modified.
+
+### 2026-12-16 — Earmark v2 Phase 1: Sponsor Gas Health Monitoring & Atomic Mandate Rotation (`feat/v2-ops-hardening`, unpushed)
+
+Request: Preserve hackathon submission commit `ac26158654121823230c0e5d51adc199564552d4` with annotated tag `v1.0-hackathon-submission`, branch `feat/v2-ops-hardening`, add sponsor gas health monitoring (`GET /api/concordium/balance` + `GET /api/health` + dashboard low-gas banner), and implement atomic mandate rotation (`POST /api/concordium/mandates/rotate` + dashboard "Update / Rotate Cap" panel) without pushing or deploying yet.
+
+Changes:
+- Git refs: created local annotated tag `v1.0-hackathon-submission` at `ac26158654121823230c0e5d51adc199564552d4` and checked out `feat/v2-ops-hardening`.
+- `web/src/lib/concordium.ts`: added `SPONSOR_LOW_GAS_THRESHOLD_MICRO_CCD` (`5_000_000n` / 5 CCD), `getPublicConcordiumSponsorAddress()`, and `isSponsorLowGas()`.
+- `web/src/app/api/concordium/balance/route.ts`: extended `GET /api/concordium/balance` to query `CONCORDIUM_SPONSOR_ADDRESS` in parallel via `Promise.allSettled`, returning `sponsorAddress`, `sponsorBalanceMicroCcd`, and `sponsorLowGas`, plus active mandate metadata (`id`, `perTransactionMinor`, `expiresAt`) only when `status === 'ACTIVE'`.
+- `web/src/app/api/health/route.ts` (new): lightweight `GET /api/health` verifying Neon PostgreSQL connectivity (`SELECT 1`), agent wallet reachability, and sponsor gas threshold (`status: "ok" | "degraded"`, HTTP `200`/`503`).
+- `web/src/app/api/concordium/mandates/rotate/route.ts` (new): authenticated `POST /api/concordium/mandates/rotate` (blocked on `/judge` sandbox unless `ALLOW_JUDGE_MANDATE_ROTATION === "true"`) executing a single PostgreSQL `BEGIN ... COMMIT` transaction that locks (`FOR UPDATE`) and marks the current `ACTIVE` mandate as `REVOKED`, inserts a new `ACTIVE` mandate carrying over `owner_id`, `owner_address`, `agent_id`, `currency`, and `approved_merchants`, and appends a `MANDATE_ROTATED` event to `earmark_paypal.audit`.
+- `web/src/lib/concordium-wallet.ts`: extended `ConcordiumBalanceSnapshot` with sponsor gas and mandate metadata fields.
+- `web/src/components/paypal-agent-console.tsx`: added subtle `sponsorLowGas` warning banner and "Update / Rotate Cap" button + inline modal for authenticated non-sandbox wallets.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax validation passed on all new and modified `.ts` files (`concordium.ts`, `concordium-wallet.ts`, `api/concordium/balance/route.ts`, `api/health/route.ts`, `api/concordium/mandates/rotate/route.ts`).
+- `npm run typecheck` and `npm run build` in `web/` could not execute in this VM because `node_modules` is not installed and `registry.npmjs.org` is unreachable from the sandbox; full `tsc` + Next.js build verification should be run locally or on a Vercel Preview branch after review.
