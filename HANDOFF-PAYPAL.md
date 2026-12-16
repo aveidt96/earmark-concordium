@@ -8,9 +8,19 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-16: Earmark v2 Phase 2B zero-dependency Streamable HTTP MCP Server
+  (`/api/mcp`) implemented locally on `feat/v2-mcp-server` (unpushed, pending
+  review).** Extracted shared `executeUnifiedPayment()` into
+  `web/src/lib/payment-adapters/executor.ts` (reused by both
+  `POST /api/payments/execute` and MCP `earmark_pay`), added
+  `web/src/lib/mcp/tools.ts` (4 strict JSON Schema tools: `earmark_list_rails`,
+  `earmark_balance`, `earmark_pay`, `earmark_audit_log`), and added
+  `web/src/app/api/mcp/route.ts` (`GET /api/mcp` manifest + `POST /api/mcp`
+  JSON-RPC 2.0 supporting `initialize`, `notifications/initialized`, `ping`,
+  `tools/list`, `tools/call` with Cookie or Bearer auth).
+
 - **2026-12-16: Earmark v2 Phase 2A rail-agnostic `PaymentAdapter` layer and
-  direct Concordium transfer rail implemented locally on
-  `feat/v2-payment-adapters` (unpushed, pending review).** Added
+  direct Concordium transfer rail deployed to `main` (`ab55b9d`).** Added
   `web/src/lib/payment-adapters/` (`types.ts`, `x402-concordium.ts`,
   `direct-transfer-concordium.ts`, `registry.ts`) and unified endpoints
   `POST /api/payments/execute` and `GET /api/payments/rails`. Existing
@@ -10341,4 +10351,25 @@ Changes:
 Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax validation passed on all 6 new `.ts` files.
 - Verified `web/src/lib/concordium-settle-engine.ts`, `web/src/app/api/concordium/settle/route.ts`, and `web/src/app/api/concordium/chain/route.ts` are untouched.
+- Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.
+
+### 2026-12-16 — Earmark v2 Phase 2B: Zero-Dependency Streamable HTTP MCP Server (`/api/mcp`) (`feat/v2-mcp-server`, unpushed)
+
+Request: Build a zero-dependency Streamable HTTP MCP Server at `/api/mcp` on `feat/v2-mcp-server` (off `main` `ab55b9d`) so external AI agents can discover payment rails, inspect balances, execute policy-gated payments, and read audit logs through Earmark without duplicating Neon policy or idempotency logic. Do not push or deploy yet.
+
+Changes:
+- Branch: created `feat/v2-mcp-server` off `main` (`ab55b9d48b88453b6b8743e9c292e4bdb3e42916`).
+- `web/src/lib/payment-adapters/executor.ts` (new): extracted `executeUnifiedPayment()` from `POST /api/payments/execute` so both the REST endpoint and MCP `earmark_pay` run the exact same Neon idempotency, destination verification, deterministic `authorize()`, adapter execution, ledger debit, and rail-tagged audit logging.
+- `web/src/app/api/payments/execute/route.ts`: delegated to `executeUnifiedPayment()` with zero behavior change.
+- `web/src/lib/mcp/tools.ts` (new): defined strict JSON Schemas and handlers for 4 MCP tools:
+  1. `earmark_list_rails` (unauthenticated discovery of registered payment rails).
+  2. `earmark_balance` (authenticated; active Neon mandate allowance, live agent balance, sponsor gas health).
+  3. `earmark_pay` (authenticated; runs `executeUnifiedPayment()` and returns MCP `isError: true` with structured `{ error, detail, rail, policyVersion }` on pre-sign `400`/`403` blocks).
+  4. `earmark_audit_log` (authenticated; optional `limit` 1-50, default 10; recent `neon-policy-v1` settlements and audit events scoped to `owner_address`).
+- `web/src/app/api/mcp/route.ts` (new): `GET /api/mcp` server manifest (`earmark-mcp`, `2.0.0`, `2025-03-26`) and `POST /api/mcp` JSON-RPC 2.0 handler (`initialize`, `notifications/initialized` -> HTTP `202`, `ping`, `tools/list`, `tools/call` with `Cookie: earmark_session=...` or `Authorization: Bearer <token>` matching `verifySessionToken` or timing-safe `EARMARK_MCP_API_KEY`).
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax validation passed on all 4 new/modified `.ts` files (`executor.ts`, `api/payments/execute/route.ts`, `lib/mcp/tools.ts`, `api/mcp/route.ts`).
+- Confirmed zero diffs on existing `/api/concordium/*` routes.
 - Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.
