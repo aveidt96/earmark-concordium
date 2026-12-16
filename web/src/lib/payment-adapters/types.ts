@@ -1,0 +1,104 @@
+export type PaymentRailId = "x402-concordium" | "direct-transfer-concordium";
+
+export interface PaymentIntent {
+  rail: PaymentRailId;
+  requestId: string;
+  ownerAddress: string;
+  requestUrl: string;
+  // x402-concordium fields
+  toolId?: string;
+  merchantUrl?: string;
+  amountMinor?: string;
+  category?: string;
+  allowedCategories?: string[];
+  allowedMerchants?: string[];
+  decisionSummary?: string;
+  // direct-transfer-concordium fields
+  recipientAddress?: string;
+  amountMicroCcd?: string;
+  memo?: string;
+}
+
+export interface PaymentQuote {
+  rail: PaymentRailId;
+  network: string;
+  asset: string;
+  amountMinor: string;
+  destination: string;
+  category?: string;
+  toolId?: string;
+  toolName?: string;
+  dataSource?: string;
+  memo?: string;
+  adapterContext?: unknown;
+}
+
+export interface DestinationVerification {
+  valid: boolean;
+  normalizedDestination?: string;
+  errorCode?: string;
+  reason?: string;
+  httpStatus?: number;
+}
+
+export interface SettlementReceipt {
+  rail: PaymentRailId;
+  network: string;
+  asset: string;
+  destination: string;
+  amountMinor: string;
+  txHash: string;
+  explorerUrl: string;
+  fetchedAt: string;
+  toolId?: string;
+  toolName?: string;
+  category?: string;
+  dataSource?: string;
+  summary?: string;
+  liveData?: Record<string, unknown>;
+  fallbackUsed?: boolean;
+  fallbackReason?: string;
+  memo?: string;
+}
+
+export interface PaymentAdapterCapabilities {
+  id: PaymentRailId;
+  name: string;
+  description: string;
+  network: string;
+  asset: string;
+  gasSponsored: boolean;
+  supportsMemo: boolean;
+  supportsToolCatalog: boolean;
+  requiresAllowlist: boolean;
+}
+
+export interface PaymentAdapter {
+  readonly id: PaymentRailId;
+  readonly capabilities: PaymentAdapterCapabilities;
+  quote(intent: PaymentIntent): Promise<PaymentQuote>;
+  verifyDestination(
+    destination: string,
+    allowedMerchants: readonly string[],
+  ): DestinationVerification;
+  execute(
+    intent: PaymentIntent,
+    quote: PaymentQuote,
+  ): Promise<SettlementReceipt>;
+}
+
+export class PaymentAdapterError extends Error {
+  readonly code: string;
+  readonly status: number;
+  readonly detail?: string;
+
+  constructor(code: string, status = 400, detail?: string) {
+    super(detail ? `${code}: ${detail}` : code);
+    this.name = "PaymentAdapterError";
+    this.code = code;
+    this.status = status;
+    if (detail !== undefined) {
+      this.detail = detail;
+    }
+  }
+}

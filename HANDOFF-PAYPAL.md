@@ -8,10 +8,19 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
-- **2026-12-16: Earmark v2 Phase 1 ops hardening implemented locally on branch
-  `feat/v2-ops-hardening` (unpushed, pending review).** Preserved hackathon
-  submission `ac26158654121823230c0e5d51adc199564552d4` with annotated tag
-  `v1.0-hackathon-submission` (local, unpushed). Added live sponsor gas health
+- **2026-12-16: Earmark v2 Phase 2A rail-agnostic `PaymentAdapter` layer and
+  direct Concordium transfer rail implemented locally on
+  `feat/v2-payment-adapters` (unpushed, pending review).** Added
+  `web/src/lib/payment-adapters/` (`types.ts`, `x402-concordium.ts`,
+  `direct-transfer-concordium.ts`, `registry.ts`) and unified endpoints
+  `POST /api/payments/execute` and `GET /api/payments/rails`. Existing
+  `/api/concordium/settle` and `/api/concordium/chain` remain 100% untouched
+  and backwards-compatible.
+
+- **2026-12-16: Earmark v2 Phase 1 ops hardening deployed to `main`
+  (`8eabaab`).** Preserved hackathon submission
+  `ac26158654121823230c0e5d51adc199564552d4` with annotated tag
+  `v1.0-hackathon-submission`. Added live sponsor gas health
   monitoring (`sponsorAddress`, `sponsorBalanceMicroCcd`, `sponsorLowGas` < 5
   CCD) in `GET /api/concordium/balance`, new `GET /api/health` endpoint
   checking Neon DB, agent wallet, and sponsor gas threshold, atomic
@@ -10314,3 +10323,22 @@ Changes:
 Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax validation passed on all new and modified `.ts` files (`concordium.ts`, `concordium-wallet.ts`, `api/concordium/balance/route.ts`, `api/health/route.ts`, `api/concordium/mandates/rotate/route.ts`).
 - `npm run typecheck` and `npm run build` in `web/` could not execute in this VM because `node_modules` is not installed and `registry.npmjs.org` is unreachable from the sandbox; full `tsc` + Next.js build verification should be run locally or on a Vercel Preview branch after review.
+
+### 2026-12-16 — Earmark v2 Phase 2A: Rail-Agnostic `PaymentAdapter` Layer & Direct Concordium Transfer Rail (`feat/v2-payment-adapters`, unpushed)
+
+Request: Decouple the policy engine from x402 via a rail-agnostic `PaymentAdapter` interface (`x402-concordium` and `direct-transfer-concordium`), add `POST /api/payments/execute` and `GET /api/payments/rails`, keep `/api/concordium/settle` and `/api/concordium/chain` 100% backwards-compatible, and verify locally without pushing or deploying yet.
+
+Changes:
+- Branch: created `feat/v2-payment-adapters` off `main` (`8eabaabc220317cbab8f2b4818211992b1a38b10`).
+- `web/src/lib/payment-adapters/types.ts` (new): defined `PaymentRailId`, `PaymentIntent`, `PaymentQuote`, `DestinationVerification`, `SettlementReceipt`, `PaymentAdapterCapabilities`, `PaymentAdapter`, and `PaymentAdapterError`.
+- `web/src/lib/payment-adapters/x402-concordium.ts` (new): Adapter #1 wrapping existing x402 Concordium HTTP 402 tool quoting, `payTo` verification, and sponsored settlement via `createMultichainX402Router` without altering `/api/concordium/settle` or `/api/concordium/chain`.
+- `web/src/lib/payment-adapters/direct-transfer-concordium.ts` (new): Adapter #2 (`validateBareConcordiumAddress` rejecting `ccd:` prefixes and non-50-char/malformed Base58 addresses pre-sign, positive integer `amountMicroCcd` validation, fail-closed `403 UNAPPROVED_MERCHANT` allowlist enforcement, and sponsored CCD settlement via `createConcordiumClientScheme` + `createConcordiumFacilitatorScheme`).
+- `web/src/lib/payment-adapters/registry.ts` (new): exported `getPaymentAdapter`, `listPaymentAdapters`, and `isPaymentRailId`.
+- `web/src/app/api/payments/execute/route.ts` (new): unified `earmark_session`-authenticated `POST /api/payments/execute` requiring `Idempotency-Key` / `requestId`, running rail-agnostic Neon idempotency replay, destination verification, deterministic `authorize()` policy enforcement, adapter execution, transactional ledger debit, and rail-tagged `earmark_paypal.audit` logging (`PAYMENT_SETTLED` / `PAYMENT_POLICY_BLOCKED`, `policyVersion: "neon-policy-v1"`).
+- `web/src/app/api/payments/rails/route.ts` (new): `GET /api/payments/rails` exposing registered adapters and capabilities for UI and future MCP discovery.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax validation passed on all 6 new `.ts` files.
+- Verified `web/src/lib/concordium-settle-engine.ts`, `web/src/app/api/concordium/settle/route.ts`, and `web/src/app/api/concordium/chain/route.ts` are untouched.
+- Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.
