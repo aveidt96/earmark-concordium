@@ -8,16 +8,28 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
-- **2026-12-17: Earmark v2 Phase 3B Operator Console UI implemented locally on
-  `feat/v2-operator-console-ui` (unpushed, pending review).** Added
-  `web/src/components/v2-operator-panels.tsx` (`V2OperatorControlCenter`) with 3
-  tabs: (1) Payment Rails & Unified Pay (`GET /api/payments/rails` +
-  `POST /api/payments/execute` with auto `Idempotency-Key` & `requireApproval`),
-  (2) Step-Up Approvals Queue (`GET /api/payments/approvals` + Approve/Reject
-  locked on `/judge`), and (3) Connect External Agent MCP Onboarding
-  (`GET /api/mcp` + 1-click Copy JSON Config). Mounted cleanly inside
-  `web/src/components/paypal-agent-console.tsx` with zero changes to API routes
-  or v1 x402 `/judge` flows.
+- **2026-12-17: Earmark v2 Phase 3C multi-currency mandate management
+  (`GET/POST /api/payments/mandates`) and CCD/USDC Mandate Switcher implemented
+  locally on `feat/v2-usdc-mandate-switcher` (unpushed, pending review).**
+  Added `web/src/app/api/payments/mandates/route.ts` (per-currency atomic
+  rotation, idempotent `mandates_currency_check` constraint update for `CCD`
+  and `USDC`, EIP-55 EVM & Base58 Concordium allowlist validation, fail-closed
+  `403` on `/judge`), added optional `mandateId` routing in `types.ts`,
+  `executor.ts` (`404 MANDATE_NOT_FOUND` on invalid/unowned ID, CCD-first
+  default when omitted, preserved in `PENDING_APPROVAL` payload), and MCP
+  `earmark_pay`, extended `server/paypal/domain.ts` currencies with `CCD`/`USDC`,
+  and added the Active Mandate switcher bar + `+ Create / Rotate USDC Mandate`
+  form + currency-match badge in `v2-operator-panels.tsx`.
+
+- **2026-12-17: Earmark v2 Phase 3B Operator Console UI deployed to `main`
+  (`1e3b4dc`).** Added `web/src/components/v2-operator-panels.tsx`
+  (`V2OperatorControlCenter`) with 3 tabs: (1) Payment Rails & Unified Pay
+  (`GET /api/payments/rails` + `POST /api/payments/execute` with auto
+  `Idempotency-Key` & `requireApproval`), (2) Step-Up Approvals Queue
+  (`GET /api/payments/approvals` + Approve/Reject locked on `/judge`), and
+  (3) Connect External Agent MCP Onboarding (`GET /api/mcp` + 1-click Copy JSON
+  Config). Mounted cleanly inside `web/src/components/paypal-agent-console.tsx`
+  with zero changes to API routes or v1 x402 `/judge` flows.
 
 - **2026-12-16: Earmark v2 Phase 3A non-blocking Step-Up Human-in-the-Loop
   (HITL) approvals deployed to `main` (`2eae830`).** Added
@@ -10460,4 +10472,25 @@ Changes:
 
 Checks and limitations:
 - Audited all TypeScript types (`exactOptionalPropertyTypes` / `noUncheckedIndexedAccess`), React hook dependencies, and imports; confirmed zero diffs on `web/src/app/api/`.
+- Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.
+
+### 2026-12-17 — Earmark v2 Phase 3C: Multi-Currency Mandates API & CCD/USDC Mandate Switcher (`feat/v2-usdc-mandate-switcher`, unpushed)
+
+Request: Add multi-currency mandate management (`GET/POST /api/payments/mandates`), `mandateId` routing in `executor.ts` and MCP `earmark_pay`, and a CCD/USDC Active Mandate Switcher + inline USDC mandate creation form in `v2-operator-panels.tsx` without pushing or deploying yet.
+
+Changes:
+- Branch: created `feat/v2-usdc-mandate-switcher` off `main` (`1e3b4dc32fb114c25ba9b28822f089ab43abf2ba`).
+- `web/src/server/paypal/domain.ts`: extended `currencies` enum with `"CCD"` and `"USDC"` so `authorize()` and `newAttempt()` accept native multi-currency mandates.
+- `web/src/app/api/payments/mandates/route.ts` (new):
+  - `GET /api/payments/mandates`: Cookie/Bearer authenticated via `resolveOperatorOwnerAddress`, returning all `ACTIVE` mandates with normalized `currency` (`CCD`/`USDC`), `capMinor`, `consumedMinor`, `availableMinor`, `perTransactionMinor`, `expiresAt`, `approvedMerchants`, and `createdAt`.
+  - `POST /api/payments/mandates`: Cookie/Bearer authenticated, fail-closed `403 JUDGE_SANDBOX_READ_ONLY` on `/judge`, idempotently updates `mandates_currency_check` to include `'CCD'` and `'USDC'`, validates `approvedMerchants` (EIP-55 EVM for `USDC`, bare 50-char Base58 or tool ID for `CCD`), atomically revokes ONLY same-currency active mandates (`CCD`/`USD` vs `USDC`) inside a `FOR UPDATE` transaction, inserts the new `ACTIVE` mandate + allowlist, logs `MANDATE_CREATED` or `MANDATE_ROTATED` in `earmark_paypal.audit`, and returns HTTP `201`.
+- `web/src/lib/payment-adapters/types.ts`: added optional `mandateId?: string` to `PaymentIntent`.
+- `web/src/lib/payment-adapters/executor.ts`: exported `resolveMandateCurrency()`, added optional `mandateId` UUID to all 3 rail Zod schemas, enforced explicit `mandateId` lookup (`404 MANDATE_NOT_FOUND` if missing/revoked/wrong owner) with backwards-compatible CCD-first default when omitted, and preserved `mandateId` inside `boundIntentPayload` for queued `PENDING_APPROVAL` rows.
+- `web/src/lib/mcp/tools.ts`: added optional `mandateId` (UUID) to `earmark_pay` inputSchema.
+- `web/src/components/v2-operator-panels.tsx`: added `GET /api/payments/mandates` fetch, compact **Active Mandate** switcher bar with selectable `CCD`/`USDC` pills, inline currency-match badge (`CCD Mandate · Matches CCD Rail` vs `403 CURRENCY_MISMATCH`), and `+ Create / Rotate USDC Mandate` inline form (disabled with `"Read-only Judge Sandbox"` notice on `/judge`).
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax validation passed on all 5 new/modified `.ts` files (`domain.ts`, `types.ts`, `executor.ts`, `api/payments/mandates/route.ts`, `mcp/tools.ts`).
+- Confirmed zero diffs on `/api/concordium/*` and `/api/payments/rails`.
 - Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.

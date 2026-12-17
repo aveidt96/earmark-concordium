@@ -7,7 +7,16 @@ export class PaymentError extends Error {
     super(code);
   }
 }
-export const currencies = ["USD", "EUR", "GBP", "CAD", "AUD", "JPY"] as const;
+export const currencies = [
+  "USD",
+  "EUR",
+  "GBP",
+  "CAD",
+  "AUD",
+  "JPY",
+  "CCD",
+  "USDC",
+] as const;
 export const currencySchema = z.enum(currencies);
 export const minorSchema = z.string().regex(/^[1-9][0-9]{0,17}$/);
 const counterSchema = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);

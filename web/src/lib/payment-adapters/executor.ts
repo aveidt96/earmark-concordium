@@ -35,6 +35,7 @@ import {
 const x402ExecuteSchema = z.strictObject({
   rail: z.literal("x402-concordium"),
   requestId: z.string().trim().min(1).max(128).optional(),
+  mandateId: z.string().uuid().optional(),
   toolId: z.string().trim().min(1).max(64).optional(),
   merchantUrl: z.string().url().max(2048).optional(),
   amountMinor: minorSchema.optional(),
@@ -48,6 +49,7 @@ const x402ExecuteSchema = z.strictObject({
 const directTransferExecuteSchema = z.strictObject({
   rail: z.literal("direct-transfer-concordium"),
   requestId: z.string().trim().min(1).max(128).optional(),
+  mandateId: z.string().uuid().optional(),
   recipientAddress: z.string().trim().min(1).max(120),
   amountMicroCcd: minorSchema,
   memo: z.string().trim().min(1).max(256).optional(),
@@ -58,6 +60,7 @@ const directTransferExecuteSchema = z.strictObject({
 const evmErc20BaseSepoliaExecuteSchema = z.strictObject({
   rail: z.literal("evm-erc20-base-sepolia"),
   requestId: z.string().trim().min(1).max(128).optional(),
+  mandateId: z.string().uuid().optional(),
   recipientAddress: z.string().trim().min(1).max(120),
   amountMicroUsdc: minorSchema,
   memo: z.string().trim().min(1).max(256).optional(),
@@ -71,7 +74,7 @@ export const executePaymentSchema = z.discriminatedUnion("rail", [
   evmErc20BaseSepoliaExecuteSchema,
 ]);
 
-function resolveMandateCurrency(
+export function resolveMandateCurrency(
   mandateCurrency: string,
   ownerAddress: string,
 ): string {
@@ -234,31 +237,69 @@ export async function executeUnifiedPayment(params: {
     }
 
     // 2. Load owner's ACTIVE mandate and approved_merchants allowlist from Neon.
-    const mandateRes = await pool.query<{
-      id: string;
-      owner_id: string;
-      agent_id: string;
-      currency: string;
-      cap_minor: string;
-      per_transaction_minor: string;
-      reserved_minor: string;
-      consumed_minor: string;
-      status: string;
-      expires_at: Date;
-      created_at: Date;
-    }>(
-      `SELECT id::text, owner_id, agent_id, currency, cap_minor::text,
-              per_transaction_minor::text, reserved_minor::text, consumed_minor::text,
-              status, expires_at, created_at
-       FROM earmark_paypal.mandates
-       WHERE owner_address = $1 AND status = 'ACTIVE'
-       ORDER BY created_at DESC
-       LIMIT 1`,
-      [ownerAddress],
-    );
+    const requestedMandateId = parsed.data.mandateId?.trim();
+    const mandateRes = requestedMandateId
+      ? await pool.query<{
+          id: string;
+          owner_id: string;
+          agent_id: string;
+          currency: string;
+          cap_minor: string;
+          per_transaction_minor: string;
+          reserved_minor: string;
+          consumed_minor: string;
+          status: string;
+          expires_at: Date;
+          created_at: Date;
+        }>(
+          `SELECT id::text, owner_id, agent_id, currency, cap_minor::text,
+                  per_transaction_minor::text, reserved_minor::text, consumed_minor::text,
+                  status, expires_at, created_at
+           FROM earmark_paypal.mandates
+           WHERE id = $1 AND owner_address = $2 AND status = 'ACTIVE'
+           LIMIT 1`,
+          [requestedMandateId, ownerAddress],
+        )
+      : await pool.query<{
+          id: string;
+          owner_id: string;
+          agent_id: string;
+          currency: string;
+          cap_minor: string;
+          per_transaction_minor: string;
+          reserved_minor: string;
+          consumed_minor: string;
+          status: string;
+          expires_at: Date;
+          created_at: Date;
+        }>(
+          `SELECT id::text, owner_id, agent_id, currency, cap_minor::text,
+                  per_transaction_minor::text, reserved_minor::text, consumed_minor::text,
+                  status, expires_at, created_at
+           FROM earmark_paypal.mandates
+           WHERE owner_address = $1 AND status = 'ACTIVE'
+           ORDER BY CASE WHEN UPPER(currency) IN ('CCD', 'USD') THEN 0 ELSE 1 END,
+                    created_at DESC
+           LIMIT 1`,
+          [ownerAddress],
+        );
 
     const mandateRow = mandateRes.rows[0];
     if (!mandateRow) {
+      if (requestedMandateId) {
+        return {
+          status: 404,
+          body: {
+            error: "MANDATE_NOT_FOUND",
+            detail:
+              "Requested mandate was not found, is not ACTIVE, or is not owned by this session.",
+            mandateId: requestedMandateId,
+            rail,
+            requestId,
+            policyVersion: POLICY_VERSION,
+          },
+        };
+      }
       return {
         status: 403,
         body: {
@@ -542,6 +583,7 @@ export async function executeUnifiedPayment(params: {
       const boundIntentPayload: Record<string, unknown> = {
         ...parsed.data,
         requestId,
+        mandateId: mandate.id,
       };
       const { approval, created } = await createOrGetPendingApproval(pool, {
         requestId,

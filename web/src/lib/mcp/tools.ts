@@ -151,6 +151,12 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description:
             "When true, explicitly queues this payment for EU AI Act Article 14 human-in-the-loop operator approval instead of executing immediately.",
         },
+        mandateId: {
+          type: "string",
+          format: "uuid",
+          description:
+            "Optional active mandate UUID to target explicitly (e.g. selecting a USDC mandate for rail='evm-erc20-base-sepolia'). Defaults to the caller's active CCD mandate if omitted.",
+        },
       },
       additionalProperties: false,
     },

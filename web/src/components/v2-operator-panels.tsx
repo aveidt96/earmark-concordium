@@ -130,6 +130,38 @@ function approvalBadgeColors(status: ApprovalItem["status"]): {
   }
 }
 
+interface MandateItem {
+  id: string;
+  currency: string;
+  capMinor: string;
+  consumedMinor: string;
+  availableMinor: string;
+  perTransactionMinor: string;
+  expiresAt: string;
+  approvedMerchants: string[];
+  createdAt: string;
+}
+
+function parseDecimalToMicroUnits(raw: string): bigint | null {
+  const trimmed = raw.trim();
+  if (!/^\d+(?:\.\d{1,6})?$/.test(trimmed)) return null;
+  const [wholeStr = "0", fracStr = ""] = trimmed.split(".");
+  const micro =
+    BigInt(wholeStr) * 1_000_000n + BigInt(fracStr.padEnd(6, "0"));
+  return micro > 0n ? micro : null;
+}
+
+function formatAllowanceCompact(amountMinor: string, currency: string): string {
+  if (!/^\d+$/.test(amountMinor)) return `${amountMinor} ${currency}`;
+  const big = BigInt(amountMinor);
+  const whole = big / 1_000_000n;
+  const frac = (big % 1_000_000n).toString().padStart(6, "0").slice(0, 2);
+  const wholeFormatted = whole
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${wholeFormatted}.${frac} ${currency}`;
+}
+
 export function V2OperatorControlCenter({
   authenticated,
   isJudgeSandbox,
@@ -145,7 +177,22 @@ export function V2OperatorControlCenter({
     "rails",
   );
 
-  // Tab 1: Rails & Unified Pay
+  // Tab 1: Multi-Currency Mandates + Rails & Unified Pay
+  const [mandates, setMandates] = useState<MandateItem[]>([]);
+  const [mandatesLoading, setMandatesLoading] = useState(false);
+  const [selectedMandateId, setSelectedMandateId] = useState<string | null>(
+    null,
+  );
+  const [usdcFormOpen, setUsdcFormOpen] = useState(false);
+  const [usdcCapInput, setUsdcCapInput] = useState("50");
+  const [usdcPerTxInput, setUsdcPerTxInput] = useState("10");
+  const [usdcRecipientsInput, setUsdcRecipientsInput] = useState("");
+  const [usdcFormBusy, setUsdcFormBusy] = useState(false);
+  const [usdcFormFeedback, setUsdcFormFeedback] = useState<{
+    tone: "ok" | "error";
+    text: string;
+  } | null>(null);
+
   const [rails, setRails] = useState<RailCapability[]>([]);
   const [railsLoading, setRailsLoading] = useState(true);
   const [selectedRail, setSelectedRail] = useState<RailId>("x402-concordium");
@@ -177,6 +224,46 @@ export function V2OperatorControlCenter({
   const [mcpLoading, setMcpLoading] = useState(true);
   const [origin, setOrigin] = useState("https://earmark-concordium.vercel.app");
   const [copiedConfig, setCopiedConfig] = useState(false);
+
+  const refreshMandates = useCallback(
+    async (preferMandateId?: string) => {
+      if (!authenticated) {
+        setMandates([]);
+        setSelectedMandateId(null);
+        return;
+      }
+      setMandatesLoading(true);
+      try {
+        const res = await fetch("/api/payments/mandates", {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        const body = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          mandates?: MandateItem[];
+        } | null;
+        if (res.ok && body?.ok && Array.isArray(body.mandates)) {
+          const list = body.mandates;
+          setMandates(list);
+          setSelectedMandateId((prev) => {
+            if (preferMandateId && list.some((m) => m.id === preferMandateId)) {
+              return preferMandateId;
+            }
+            if (prev && list.some((m) => m.id === prev)) {
+              return prev;
+            }
+            const ccdDefault = list.find((m) => m.currency === "CCD");
+            return ccdDefault?.id ?? list[0]?.id ?? null;
+          });
+        }
+      } catch {
+        // Keep current state on transient network error.
+      } finally {
+        setMandatesLoading(false);
+      }
+    },
+    [authenticated],
+  );
 
   const refreshApprovals = useCallback(async () => {
     if (!authenticated) {
@@ -251,12 +338,97 @@ export function V2OperatorControlCenter({
     void refreshApprovals();
   }, [refreshApprovals]);
 
+  useEffect(() => {
+    void refreshMandates();
+  }, [refreshMandates]);
+
   const pendingCount = approvals.filter((a) => a.status === "PENDING").length;
+  const selectedMandate =
+    mandates.find((m) => m.id === selectedMandateId) ?? null;
+  const selectedRailCurrency =
+    selectedRail === "evm-erc20-base-sepolia" ? "USDC" : "CCD";
 
   function handleRailChange(nextRail: RailId) {
     setSelectedRail(nextRail);
     setIdempotencyKey(generateIntentKey());
     setExecFeedback(null);
+  }
+
+  async function handleCreateUsdcMandate() {
+    if (isJudgeSandbox || !authenticated || usdcFormBusy) return;
+    const capMicro = parseDecimalToMicroUnits(usdcCapInput);
+    if (!capMicro) {
+      setUsdcFormFeedback({
+        tone: "error",
+        text: "Enter a positive USDC cap (up to 6 decimals).",
+      });
+      return;
+    }
+    const perTxMicro = parseDecimalToMicroUnits(usdcPerTxInput);
+    if (!perTxMicro) {
+      setUsdcFormFeedback({
+        tone: "error",
+        text: "Enter a positive per-transaction USDC limit.",
+      });
+      return;
+    }
+    if (perTxMicro > capMicro) {
+      setUsdcFormFeedback({
+        tone: "error",
+        text: "Per-transaction limit cannot exceed the total USDC cap.",
+      });
+      return;
+    }
+
+    const recipients = usdcRecipientsInput
+      .split(/[\s,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    setUsdcFormBusy(true);
+    setUsdcFormFeedback(null);
+    try {
+      const res = await fetch("/api/payments/mandates", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currency: "USDC",
+          capMinor: capMicro.toString(),
+          perTransactionMinor: perTxMicro.toString(),
+          ttlDays: 30,
+          ...(recipients.length > 0 ? { approvedMerchants: recipients } : {}),
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        detail?: string;
+        mandate?: MandateItem;
+      } | null;
+
+      if (!res.ok || !body?.ok || !body.mandate) {
+        setUsdcFormFeedback({
+          tone: "error",
+          text: body?.detail || body?.error || `Failed (${res.status})`,
+        });
+        return;
+      }
+
+      setUsdcFormFeedback({
+        tone: "ok",
+        text: `Active USDC mandate ready (${formatAllowanceCompact(body.mandate.availableMinor, "USDC")}).`,
+      });
+      await refreshMandates(body.mandate.id);
+      setUsdcFormOpen(false);
+    } catch {
+      setUsdcFormFeedback({
+        tone: "error",
+        text: "Network error creating USDC mandate.",
+      });
+    } finally {
+      setUsdcFormBusy(false);
+    }
   }
 
   async function handleUnifiedExecute() {
@@ -267,12 +439,16 @@ export function V2OperatorControlCenter({
     if (execBusy) return;
 
     const reqId = idempotencyKey.trim() || generateIntentKey();
+    const mandateField = selectedMandateId
+      ? { mandateId: selectedMandateId }
+      : {};
     const payload: Record<string, unknown> =
       selectedRail === "x402-concordium"
         ? {
             rail: "x402-concordium",
             toolId,
             requestId: reqId,
+            ...mandateField,
             ...(requireApproval ? { requireApproval: true } : {}),
           }
         : selectedRail === "direct-transfer-concordium"
@@ -281,6 +457,7 @@ export function V2OperatorControlCenter({
               recipientAddress: recipientAddress.trim(),
               amountMicroCcd: amountMicroCcd.trim(),
               requestId: reqId,
+              ...mandateField,
               ...(memo.trim() ? { memo: memo.trim() } : {}),
               ...(requireApproval ? { requireApproval: true } : {}),
             }
@@ -289,6 +466,7 @@ export function V2OperatorControlCenter({
               recipientAddress: recipientAddress.trim(),
               amountMicroUsdc: amountMicroUsdc.trim(),
               requestId: reqId,
+              ...mandateField,
               ...(memo.trim() ? { memo: memo.trim() } : {}),
               ...(requireApproval ? { requireApproval: true } : {}),
             };
@@ -355,6 +533,7 @@ export function V2OperatorControlCenter({
             : {}),
         });
         setIdempotencyKey(generateIntentKey());
+        void refreshMandates();
         onPaymentSettled?.();
         return;
       }
@@ -618,6 +797,325 @@ export function V2OperatorControlCenter({
       {/* TAB 1: PAYMENT RAILS & UNIFIED PAY */}
       {activeTab === "rails" && (
         <div style={{ display: "grid", gap: "14px" }}>
+          <div
+            style={{
+              padding: "12px 14px",
+              borderRadius: "14px",
+              border: "1px solid #e4e6e0",
+              background: "#f9f9f7",
+              display: "grid",
+              gap: "10px",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "8px",
+              }}
+            >
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <strong
+                  style={{
+                    fontSize: "11.5px",
+                    fontFamily: "var(--font-mono)",
+                    letterSpacing: "0.05em",
+                    textTransform: "uppercase",
+                    color: "#5b6470",
+                  }}
+                >
+                  Active Mandate
+                </strong>
+                {selectedMandate && (
+                  <span
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "10.5px",
+                      fontWeight: 600,
+                      padding: "2px 8px",
+                      borderRadius: "999px",
+                      background:
+                        selectedMandate.currency === selectedRailCurrency
+                          ? "#ddf3ea"
+                          : "#fff9ec",
+                      color:
+                        selectedMandate.currency === selectedRailCurrency
+                          ? "#0b6b4f"
+                          : "#7a4e0c",
+                      border:
+                        selectedMandate.currency === selectedRailCurrency
+                          ? "1px solid #a8dfc8"
+                          : "1px solid #e6c68a",
+                    }}
+                  >
+                    {selectedMandate.currency === selectedRailCurrency
+                      ? `${selectedMandate.currency} Mandate · Matches ${selectedRailCurrency} Rail`
+                      : `${selectedMandate.currency} Mandate ≠ ${selectedRailCurrency} Rail (403 CURRENCY_MISMATCH)`}
+                  </span>
+                )}
+              </div>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                <button
+                  type="button"
+                  disabled={isJudgeSandbox || !authenticated}
+                  title={
+                    isJudgeSandbox
+                      ? "Read-only Judge Sandbox"
+                      : "Create or rotate a Base Sepolia USDC spending mandate"
+                  }
+                  onClick={() => {
+                    setUsdcFormOpen((open) => !open);
+                    setUsdcFormFeedback(null);
+                  }}
+                  style={{
+                    background: usdcFormOpen ? "#0d131a" : "#fff",
+                    color: usdcFormOpen ? "#fff" : "#11161c",
+                    border: "1px solid #d5d8d0",
+                    borderRadius: "999px",
+                    padding: "4px 10px",
+                    fontSize: "11.5px",
+                    fontWeight: 500,
+                    cursor:
+                      isJudgeSandbox || !authenticated
+                        ? "not-allowed"
+                        : "pointer",
+                    opacity: isJudgeSandbox || !authenticated ? 0.55 : 1,
+                  }}
+                >
+                  {usdcFormOpen
+                    ? "Close USDC Form"
+                    : "+ Create / Rotate USDC Mandate"}
+                </button>
+                {isJudgeSandbox && (
+                  <span style={{ fontSize: "11px", color: "#7a4e0c" }}>
+                    Read-only Judge Sandbox
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {!authenticated ? (
+              <span style={{ fontSize: "12px", color: "#5b6470" }}>
+                Connect Concordium Wallet or open <code>/judge</code> to load
+                active mandates.
+              </span>
+            ) : mandatesLoading && mandates.length === 0 ? (
+              <span style={{ fontSize: "12px", color: "#5b6470" }}>
+                Loading active mandates…
+              </span>
+            ) : mandates.length === 0 ? (
+              <span style={{ fontSize: "12px", color: "#5b6470" }}>
+                No active mandates found for this session.
+              </span>
+            ) : (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                {mandates.map((m) => {
+                  const active = m.id === selectedMandateId;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedMandateId(m.id);
+                        setIdempotencyKey(generateIntentKey());
+                        setExecFeedback(null);
+                      }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "7px",
+                        padding: "6px 11px",
+                        borderRadius: "999px",
+                        border: active
+                          ? "1px solid #0d131a"
+                          : "1px solid #d5d8d0",
+                        background: active ? "#0d131a" : "#fff",
+                        color: active ? "#fff" : "#11161c",
+                        fontSize: "12px",
+                        fontWeight: active ? 600 : 500,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "10.5px",
+                          padding: "1px 6px",
+                          borderRadius: "999px",
+                          background: active
+                            ? "rgba(255,255,255,0.16)"
+                            : "#f3f4f1",
+                          color: active ? "#fff" : "#5b6470",
+                        }}
+                      >
+                        {m.currency}
+                      </span>
+                      <span style={{ fontFamily: "var(--font-mono)" }}>
+                        {formatAllowanceCompact(m.availableMinor, m.currency)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {usdcFormOpen && authenticated && !isJudgeSandbox && (
+              <div
+                style={{
+                  padding: "12px",
+                  borderRadius: "12px",
+                  border: "1px solid #d5d8d0",
+                  background: "#fff",
+                  display: "grid",
+                  gap: "10px",
+                }}
+              >
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                    gap: "8px",
+                  }}
+                >
+                  <label
+                    style={{
+                      display: "grid",
+                      gap: "4px",
+                      fontSize: "11.5px",
+                      color: "#5b6470",
+                    }}
+                  >
+                    <span>Cap (USDC)</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={usdcCapInput}
+                      onChange={(e) => setUsdcCapInput(e.target.value)}
+                      placeholder="50"
+                      style={{
+                        background: "#fff",
+                        border: "1px solid #d5d8d0",
+                        borderRadius: "8px",
+                        padding: "6px 8px",
+                        fontSize: "12.5px",
+                        fontFamily: "var(--font-mono)",
+                        color: "#11161c",
+                      }}
+                    />
+                  </label>
+                  <label
+                    style={{
+                      display: "grid",
+                      gap: "4px",
+                      fontSize: "11.5px",
+                      color: "#5b6470",
+                    }}
+                  >
+                    <span>Per-Tx Limit (USDC)</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={usdcPerTxInput}
+                      onChange={(e) => setUsdcPerTxInput(e.target.value)}
+                      placeholder="10"
+                      style={{
+                        background: "#fff",
+                        border: "1px solid #d5d8d0",
+                        borderRadius: "8px",
+                        padding: "6px 8px",
+                        fontSize: "12.5px",
+                        fontFamily: "var(--font-mono)",
+                        color: "#11161c",
+                      }}
+                    />
+                  </label>
+                </div>
+                <label
+                  style={{
+                    display: "grid",
+                    gap: "4px",
+                    fontSize: "11.5px",
+                    color: "#5b6470",
+                  }}
+                >
+                  <span>
+                    Approved 0x Recipients (optional, comma or newline separated)
+                  </span>
+                  <textarea
+                    rows={2}
+                    value={usdcRecipientsInput}
+                    onChange={(e) => setUsdcRecipientsInput(e.target.value)}
+                    placeholder="0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+                    style={{
+                      background: "#fff",
+                      border: "1px solid #d5d8d0",
+                      borderRadius: "8px",
+                      padding: "6px 8px",
+                      fontSize: "12px",
+                      fontFamily: "var(--font-mono)",
+                      color: "#11161c",
+                      resize: "vertical",
+                    }}
+                  />
+                </label>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <button
+                    type="button"
+                    disabled={usdcFormBusy}
+                    onClick={() => void handleCreateUsdcMandate()}
+                    style={{
+                      background: "#0d131a",
+                      color: "#fff",
+                      border: "1px solid #0d131a",
+                      borderRadius: "8px",
+                      padding: "6px 12px",
+                      fontSize: "12px",
+                      fontWeight: 500,
+                      cursor: usdcFormBusy ? "not-allowed" : "pointer",
+                      opacity: usdcFormBusy ? 0.6 : 1,
+                    }}
+                  >
+                    {usdcFormBusy ? "Creating…" : "Save USDC Mandate"}
+                  </button>
+                  {usdcFormFeedback && (
+                    <span
+                      style={{
+                        fontSize: "11.5px",
+                        color:
+                          usdcFormFeedback.tone === "ok"
+                            ? "#0b6b4f"
+                            : "#b3261e",
+                      }}
+                    >
+                      {usdcFormFeedback.text}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {!usdcFormOpen && usdcFormFeedback && (
+              <span
+                style={{
+                  fontSize: "11.5px",
+                  color:
+                    usdcFormFeedback.tone === "ok" ? "#0b6b4f" : "#b3261e",
+                }}
+              >
+                {usdcFormFeedback.text}
+              </span>
+            )}
+          </div>
+
           <div
             style={{
               display: "grid",

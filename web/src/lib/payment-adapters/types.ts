@@ -8,6 +8,7 @@ export interface PaymentIntent {
   requestId: string;
   ownerAddress: string;
   requestUrl: string;
+  mandateId?: string;
   // x402-concordium fields
   toolId?: string;
   merchantUrl?: string;
