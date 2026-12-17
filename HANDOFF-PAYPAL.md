@@ -8,18 +8,26 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-17: Earmark `v2.0.0` released on `main` (annotated tag `v2.0.0`,
+  preserving `v1.0-hackathon-submission` at `ac26158`).** Updated `README.md`
+  with the v2.0.0 release overview, 7-stage fail-closed execution pipeline,
+  3-rail `PaymentAdapter` table, 5-tool Streamable HTTP MCP Server (`/api/mcp`),
+  multi-currency mandates & EU AI Act Art. 14 HITL approvals, `/api/health`
+  monitoring, and v2 environment variables. Docs-only commit; zero changes to
+  `web/src/`.
+
 - **2026-12-17: Earmark v2 Phase 3C multi-currency mandate management
-  (`GET/POST /api/payments/mandates`) and CCD/USDC Mandate Switcher implemented
-  locally on `feat/v2-usdc-mandate-switcher` (unpushed, pending review).**
-  Added `web/src/app/api/payments/mandates/route.ts` (per-currency atomic
-  rotation, idempotent `mandates_currency_check` constraint update for `CCD`
-  and `USDC`, EIP-55 EVM & Base58 Concordium allowlist validation, fail-closed
-  `403` on `/judge`), added optional `mandateId` routing in `types.ts`,
-  `executor.ts` (`404 MANDATE_NOT_FOUND` on invalid/unowned ID, CCD-first
-  default when omitted, preserved in `PENDING_APPROVAL` payload), and MCP
-  `earmark_pay`, extended `server/paypal/domain.ts` currencies with `CCD`/`USDC`,
-  and added the Active Mandate switcher bar + `+ Create / Rotate USDC Mandate`
-  form + currency-match badge in `v2-operator-panels.tsx`.
+  (`GET/POST /api/payments/mandates`) and CCD/USDC Mandate Switcher deployed to
+  `main` (`1e23a4f`).** Added `web/src/app/api/payments/mandates/route.ts`
+  (per-currency atomic rotation, idempotent `mandates_currency_check` constraint
+  update for `CCD` and `USDC`, EIP-55 EVM & Base58 Concordium allowlist
+  validation, fail-closed `403` on `/judge`), added optional `mandateId` routing
+  in `types.ts`, `executor.ts` (`404 MANDATE_NOT_FOUND` on invalid/unowned ID,
+  CCD-first default when omitted, preserved in `PENDING_APPROVAL` payload), and
+  MCP `earmark_pay`, extended `server/paypal/domain.ts` currencies with
+  `CCD`/`USDC`, and added the Active Mandate switcher bar +
+  `+ Create / Rotate USDC Mandate` form + currency-match badge in
+  `v2-operator-panels.tsx`.
 
 - **2026-12-17: Earmark v2 Phase 3B Operator Console UI deployed to `main`
   (`1e3b4dc`).** Added `web/src/components/v2-operator-panels.tsx`
@@ -10494,3 +10502,16 @@ Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax validation passed on all 5 new/modified `.ts` files (`domain.ts`, `types.ts`, `executor.ts`, `api/payments/mandates/route.ts`, `mcp/tools.ts`).
 - Confirmed zero diffs on `/api/concordium/*` and `/api/payments/rails`.
 - Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.
+
+### 2026-12-17 — Earmark `v2.0.0` Documentation & Release Tag on `main`
+
+Request: Update `README.md` for Earmark v2.0.0 and cut the annotated `v2.0.0` release tag on `main` without modifying any application code under `web/src/`, preserving `v1.0-hackathon-submission` at `ac26158654121823230c0e5d51adc199564552d4`.
+
+Changes:
+- `README.md`: documented the v2.0.0 release overview, 7-stage fail-closed execution pipeline (`POST /api/payments/execute` & `executor.ts`), 3-rail `PaymentAdapter` table (`x402-concordium`, `direct-transfer-concordium`, `evm-erc20-base-sepolia`), Streamable HTTP MCP Server (`/api/mcp`, `2025-03-26`, 5 tools + client JSON config), multi-currency mandates (`GET/POST /api/payments/mandates`) and EU AI Act Art. 14 HITL approvals (`/api/payments/approvals*`), `/judge` read-only protections, `/api/health` sponsor gas monitoring, and v2 optional env vars while preserving all v1 hackathon links and walkthroughs.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this release entry.
+- Git tag: created and pushed annotated release tag `v2.0.0` on `main`.
+
+Checks and limitations:
+- Verified `git diff --stat web/src/` is completely empty (docs-only commit) and zero em dashes in `README.md`.
+- Confirmed `v1.0-hackathon-submission` remains at `ac26158654121823230c0e5d51adc199564552d4`.
