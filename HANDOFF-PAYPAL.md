@@ -8,9 +8,20 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-17: Earmark v2 Phase 3B Operator Console UI implemented locally on
+  `feat/v2-operator-console-ui` (unpushed, pending review).** Added
+  `web/src/components/v2-operator-panels.tsx` (`V2OperatorControlCenter`) with 3
+  tabs: (1) Payment Rails & Unified Pay (`GET /api/payments/rails` +
+  `POST /api/payments/execute` with auto `Idempotency-Key` & `requireApproval`),
+  (2) Step-Up Approvals Queue (`GET /api/payments/approvals` + Approve/Reject
+  locked on `/judge`), and (3) Connect External Agent MCP Onboarding
+  (`GET /api/mcp` + 1-click Copy JSON Config). Mounted cleanly inside
+  `web/src/components/paypal-agent-console.tsx` with zero changes to API routes
+  or v1 x402 `/judge` flows.
+
 - **2026-12-16: Earmark v2 Phase 3A non-blocking Step-Up Human-in-the-Loop
-  (HITL) approvals implemented locally on `feat/v2-hitl-approvals` (unpushed,
-  pending review).** Added `web/src/lib/payment-adapters/approvals.ts`
+  (HITL) approvals deployed to `main` (`2eae830`).** Added
+  `web/src/lib/payment-adapters/approvals.ts`
   (`earmark_paypal.payment_approvals`, 15-min default TTL auto-expiry),
   post-policy Step-Up gate in `executor.ts` (`EARMARK_STEP_UP_THRESHOLD_MINOR`
   or `requireApproval: true` -> HTTP `202 PENDING_APPROVAL` +
@@ -10432,4 +10443,21 @@ Changes:
 Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax validation passed on all 7 new/modified `.ts` files.
 - Confirmed zero diffs on `/api/concordium/*` and `/api/payments/rails`.
+- Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.
+
+### 2026-12-17 — Earmark v2 Phase 3B: Multi-Rail, HITL Approval Queue & MCP Onboarding Operator Console UI (`feat/v2-operator-console-ui`, unpushed)
+
+Request: Build the modular v2 Firewall & Operator Control Center UI (`Payment Rails & Unified Pay`, `Step-Up Approvals Queue`, and `Connect External Agent (MCP)`) integrated into the existing dashboard without breaking the v1 x402 `/judge` flow or modifying any API routes. Do not push or deploy yet.
+
+Changes:
+- Branch: created `feat/v2-operator-console-ui` off `main` (`2eae830b2af863e2655b4f8f464e74212607b368`).
+- `web/src/components/v2-operator-panels.tsx` (new): implemented `V2OperatorControlCenter` with 3 tabs matching the restrained `#fff`/`#f9f9f7`/`#e4e6e0`/`#0d131a`/`var(--font-mono)` console design system:
+  - Tab 1 (`Payment Rails & Unified Pay`): loads `GET /api/payments/rails`, renders all 3 adapters (`x402-concordium`, `direct-transfer-concordium`, `evm-erc20-base-sepolia`) with asset/gas/allowlist/memo pills, provides dynamic **Execute via Policy Firewall** form (`POST /api/payments/execute` with auto `Idempotency-Key` and `requireApproval` checkbox), and renders structured `200` settled, `202` `PENDING_APPROVAL` (auto-refreshing approvals), or `400`/`403` pre-sign blocked feedback.
+  - Tab 2 (`Step-Up Approvals Queue`): loads `GET /api/payments/approvals?status=ALL&limit=20` with live pending badge and Refresh button, provides 1-click **Approve & Execute** and **Reject** actions on `PENDING` rows with inline feedback, and detects `/judge` read-only mode to disable Approve/Reject with a clear `"Read-only Judge Sandbox"` notice.
+  - Tab 3 (`Connect Agent (MCP)`): loads `GET /api/mcp`, displays live Streamable HTTP endpoint (`${window.location.origin}/api/mcp`), protocol version `2025-03-26`, auth methods, all 5 registered tools, and a 1-click **Copy JSON Config** button.
+- `web/src/components/paypal-agent-console.tsx`: imported and mounted `V2OperatorControlCenter` cleanly inside `.norway-chat-panel` in `publicResearch` mode, preserving the Sponsor Gas banner, Rotate Cap modal, and v1 x402 `/judge` flow untouched.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Audited all TypeScript types (`exactOptionalPropertyTypes` / `noUncheckedIndexedAccess`), React hook dependencies, and imports; confirmed zero diffs on `web/src/app/api/`.
 - Full `tsc` / `next build` requires `node_modules` (unavailable in this offline VM) and will be verified on Vercel Preview after review.

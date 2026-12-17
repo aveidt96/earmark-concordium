@@ -11,6 +11,7 @@ import {
   shortConcordium,
   type ConcordiumAuditSnapshot,
 } from "./concordium-settle";
+import { V2OperatorControlCenter } from "./v2-operator-panels";
 import {
   authenticateConcordiumWallet,
   fetchConcordiumBalance,
@@ -1562,6 +1563,14 @@ function PurchasingConversation({
               Write a purchasing instruction
             </Button>
           </section>
+        )}
+        {publicResearch && (
+          <V2OperatorControlCenter
+            authenticated={Boolean(walletAddress)}
+            isJudgeSandbox={judgeSandboxSession}
+            onPaymentSettled={refreshAudit}
+            onRequestConnect={() => setWalletOpen(true)}
+          />
         )}
       </div>
       <aside

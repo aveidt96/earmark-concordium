@@ -1,0 +1,1571 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+
+type RailId =
+  | "x402-concordium"
+  | "direct-transfer-concordium"
+  | "evm-erc20-base-sepolia";
+
+interface RailCapability {
+  id: RailId;
+  name: string;
+  description: string;
+  network: string;
+  asset: string;
+  gasSponsored: boolean;
+  supportsMemo: boolean;
+  supportsToolCatalog: boolean;
+  requiresAllowlist: boolean;
+}
+
+interface ApprovalItem {
+  id: string;
+  requestId: string;
+  mandateId: string;
+  rail: string;
+  currency: string;
+  amountMinor: string;
+  destination: string;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED" | "EXECUTED";
+  reason: string | null;
+  decisionNote: string | null;
+  expiresAt: string;
+  decidedAt: string | null;
+  txHash: string | null;
+  createdAt: string;
+}
+
+interface McpToolSummary {
+  name: string;
+  description: string;
+}
+
+interface McpManifest {
+  name: string;
+  version: string;
+  protocolVersion: string;
+  endpoint: string;
+  transport?: string;
+  auth?: {
+    methods?: string[];
+    discoveryRequiresAuth?: boolean;
+    unauthenticatedTools?: string[];
+  };
+  tools: McpToolSummary[];
+}
+
+interface ExecuteFeedback {
+  kind: "settled" | "pending" | "blocked";
+  httpStatus: number;
+  rail: string;
+  requestId: string;
+  idempotentReplay?: boolean;
+  txHash?: string;
+  explorerUrl?: string;
+  amountMinor?: string;
+  asset?: string;
+  approvalId?: string;
+  expiresAt?: string;
+  error?: string;
+  detail?: string;
+  mandateCurrency?: string;
+  railCurrency?: string;
+  policyVersion?: string;
+}
+
+const X402_TOOL_OPTIONS = [
+  { id: "market-pulse", label: "market-pulse · 0.05 CCD (DeFiLlama)" },
+  { id: "contract-audit", label: "contract-audit · 0.10 CCD (Base RPC)" },
+  { id: "entity-kyb", label: "entity-kyb · 0.15 CCD (Concordium Proxy)" },
+  { id: "risk-simulation", label: "risk-simulation · 0.35 CCD (Stress Test)" },
+] as const;
+
+function generateIntentKey(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function shortValue(value: string, head = 8, tail = 6): string {
+  if (value.length <= head + tail + 3) return value;
+  return `${value.slice(0, head)}…${value.slice(-tail)}`;
+}
+
+function formatMinorWithAsset(amountMinor: string, currency: string): string {
+  if (!/^\d+$/.test(amountMinor)) return `${amountMinor} ${currency}`;
+  const big = BigInt(amountMinor);
+  const whole = big / 1_000_000n;
+  const frac = (big % 1_000_000n).toString().padStart(6, "0").slice(0, 4);
+  return `${whole.toString()}.${frac} ${currency}`;
+}
+
+function buildApprovalExplorerUrl(rail: string, txHash: string): string {
+  if (rail === "evm-erc20-base-sepolia") {
+    return `https://sepolia.basescan.org/tx/${txHash}`;
+  }
+  return `https://ccdexplorer.io/testnet/transaction/${txHash}`;
+}
+
+function approvalBadgeColors(status: ApprovalItem["status"]): {
+  bg: string;
+  color: string;
+  border: string;
+} {
+  switch (status) {
+    case "PENDING":
+      return { bg: "#fff9ec", color: "#7a4e0c", border: "#e6c68a" };
+    case "EXECUTED":
+      return { bg: "#ddf3ea", color: "#0b6b4f", border: "#a8dfc8" };
+    case "REJECTED":
+      return { bg: "#ffebe9", color: "#b3261e", border: "#f5b5b0" };
+    case "APPROVED":
+      return { bg: "#edf4ff", color: "#1d4ed8", border: "#bfdbfe" };
+    default:
+      return { bg: "#f3f4f1", color: "#5b6470", border: "#d5d8d0" };
+  }
+}
+
+export function V2OperatorControlCenter({
+  authenticated,
+  isJudgeSandbox,
+  onPaymentSettled,
+  onRequestConnect,
+}: {
+  authenticated: boolean;
+  isJudgeSandbox: boolean;
+  onPaymentSettled?: () => void;
+  onRequestConnect?: () => void;
+}) {
+  const [activeTab, setActiveTab] = useState<"rails" | "approvals" | "mcp">(
+    "rails",
+  );
+
+  // Tab 1: Rails & Unified Pay
+  const [rails, setRails] = useState<RailCapability[]>([]);
+  const [railsLoading, setRailsLoading] = useState(true);
+  const [selectedRail, setSelectedRail] = useState<RailId>("x402-concordium");
+  const [toolId, setToolId] = useState<string>("market-pulse");
+  const [recipientAddress, setRecipientAddress] = useState("");
+  const [amountMicroCcd, setAmountMicroCcd] = useState("10000");
+  const [amountMicroUsdc, setAmountMicroUsdc] = useState("1000000");
+  const [memo, setMemo] = useState("");
+  const [requireApproval, setRequireApproval] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
+    generateIntentKey(),
+  );
+  const [execBusy, setExecBusy] = useState(false);
+  const [execFeedback, setExecFeedback] = useState<ExecuteFeedback | null>(
+    null,
+  );
+
+  // Tab 2: Step-Up Approvals Queue
+  const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [approvalsLoading, setApprovalsLoading] = useState(false);
+  const [approvalsError, setApprovalsError] = useState<string | null>(null);
+  const [rowBusyId, setRowBusyId] = useState<string | null>(null);
+  const [rowFeedback, setRowFeedback] = useState<
+    Record<string, { tone: "ok" | "error"; text: string }>
+  >({});
+
+  // Tab 3: MCP Manifest & Copy Config
+  const [mcpManifest, setMcpManifest] = useState<McpManifest | null>(null);
+  const [mcpLoading, setMcpLoading] = useState(true);
+  const [origin, setOrigin] = useState("https://earmark-concordium.vercel.app");
+  const [copiedConfig, setCopiedConfig] = useState(false);
+
+  const refreshApprovals = useCallback(async () => {
+    if (!authenticated) {
+      setApprovals([]);
+      setApprovalsError(null);
+      return;
+    }
+    setApprovalsLoading(true);
+    setApprovalsError(null);
+    try {
+      const res = await fetch("/api/payments/approvals?status=ALL&limit=20", {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        approvals?: ApprovalItem[];
+        error?: string;
+      } | null;
+      if (!res.ok || !body?.ok) {
+        setApprovalsError(body?.error || "Unable to load approval queue.");
+        return;
+      }
+      setApprovals(Array.isArray(body.approvals) ? body.approvals : []);
+    } catch {
+      setApprovalsError("Network error while loading approvals.");
+    } finally {
+      setApprovalsLoading(false);
+    }
+  }, [authenticated]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.origin) {
+      setOrigin(window.location.origin);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setRailsLoading(true);
+    void fetch("/api/payments/rails", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((body: { rails?: RailCapability[] }) => {
+        if (!cancelled && Array.isArray(body.rails)) {
+          setRails(body.rails);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setRailsLoading(false);
+      });
+
+    setMcpLoading(true);
+    void fetch("/api/mcp", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((body: McpManifest) => {
+        if (!cancelled && body && Array.isArray(body.tools)) {
+          setMcpManifest(body);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setMcpLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    void refreshApprovals();
+  }, [refreshApprovals]);
+
+  const pendingCount = approvals.filter((a) => a.status === "PENDING").length;
+
+  function handleRailChange(nextRail: RailId) {
+    setSelectedRail(nextRail);
+    setIdempotencyKey(generateIntentKey());
+    setExecFeedback(null);
+  }
+
+  async function handleUnifiedExecute() {
+    if (!authenticated) {
+      onRequestConnect?.();
+      return;
+    }
+    if (execBusy) return;
+
+    const reqId = idempotencyKey.trim() || generateIntentKey();
+    const payload: Record<string, unknown> =
+      selectedRail === "x402-concordium"
+        ? {
+            rail: "x402-concordium",
+            toolId,
+            requestId: reqId,
+            ...(requireApproval ? { requireApproval: true } : {}),
+          }
+        : selectedRail === "direct-transfer-concordium"
+          ? {
+              rail: "direct-transfer-concordium",
+              recipientAddress: recipientAddress.trim(),
+              amountMicroCcd: amountMicroCcd.trim(),
+              requestId: reqId,
+              ...(memo.trim() ? { memo: memo.trim() } : {}),
+              ...(requireApproval ? { requireApproval: true } : {}),
+            }
+          : {
+              rail: "evm-erc20-base-sepolia",
+              recipientAddress: recipientAddress.trim(),
+              amountMicroUsdc: amountMicroUsdc.trim(),
+              requestId: reqId,
+              ...(memo.trim() ? { memo: memo.trim() } : {}),
+              ...(requireApproval ? { requireApproval: true } : {}),
+            };
+
+    setExecBusy(true);
+    setExecFeedback(null);
+    try {
+      const res = await fetch("/api/payments/execute", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": reqId,
+        },
+        body: JSON.stringify(payload),
+      });
+      const body = (await res.json().catch(() => null)) as Record<
+        string,
+        unknown
+      > | null;
+
+      if (res.status === 202 && body?.status === "PENDING_APPROVAL") {
+        setExecFeedback({
+          kind: "pending",
+          httpStatus: 202,
+          rail: selectedRail,
+          requestId: reqId,
+          ...(typeof body.approvalId === "string"
+            ? { approvalId: body.approvalId }
+            : {}),
+          ...(typeof body.expiresAt === "string"
+            ? { expiresAt: body.expiresAt }
+            : {}),
+          ...(typeof body.amountMinor === "string"
+            ? { amountMinor: body.amountMinor }
+            : {}),
+          ...(typeof body.currency === "string" ? { asset: body.currency } : {}),
+          ...(typeof body.policyVersion === "string"
+            ? { policyVersion: body.policyVersion }
+            : {}),
+        });
+        setIdempotencyKey(generateIntentKey());
+        void refreshApprovals();
+        return;
+      }
+
+      if (res.ok && body?.ok === true && typeof body.txHash === "string") {
+        setExecFeedback({
+          kind: "settled",
+          httpStatus: res.status,
+          rail: typeof body.rail === "string" ? body.rail : selectedRail,
+          requestId: reqId,
+          idempotentReplay: body.idempotentReplay === true,
+          txHash: body.txHash,
+          ...(typeof body.explorerUrl === "string"
+            ? { explorerUrl: body.explorerUrl }
+            : {}),
+          ...(typeof body.amountMinor === "string"
+            ? { amountMinor: body.amountMinor }
+            : {}),
+          ...(typeof body.asset === "string" ? { asset: body.asset } : {}),
+          ...(typeof body.policyVersion === "string"
+            ? { policyVersion: body.policyVersion }
+            : {}),
+        });
+        setIdempotencyKey(generateIntentKey());
+        onPaymentSettled?.();
+        return;
+      }
+
+      setExecFeedback({
+        kind: "blocked",
+        httpStatus: res.status,
+        rail: selectedRail,
+        requestId: reqId,
+        error:
+          typeof body?.error === "string"
+            ? body.error
+            : `HTTP_${res.status}_BLOCKED`,
+        ...(typeof body?.detail === "string" ? { detail: body.detail } : {}),
+        ...(typeof body?.mandateCurrency === "string"
+          ? { mandateCurrency: body.mandateCurrency }
+          : {}),
+        ...(typeof body?.railCurrency === "string"
+          ? { railCurrency: body.railCurrency }
+          : {}),
+        ...(typeof body?.policyVersion === "string"
+          ? { policyVersion: body.policyVersion }
+          : {}),
+      });
+    } catch {
+      setExecFeedback({
+        kind: "blocked",
+        httpStatus: 0,
+        rail: selectedRail,
+        requestId: reqId,
+        error: "NETWORK_ERROR",
+        detail: "Could not reach /api/payments/execute.",
+      });
+    } finally {
+      setExecBusy(false);
+    }
+  }
+
+  async function handleApprovalDecision(
+    approvalId: string,
+    action: "approve" | "reject",
+  ) {
+    if (isJudgeSandbox || rowBusyId) return;
+    setRowBusyId(approvalId);
+    try {
+      const res = await fetch(
+        `/api/payments/approvals/${encodeURIComponent(approvalId)}/${action}`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            action === "reject"
+              ? { note: "Rejected by operator in console." }
+              : { note: "Approved by operator in console." },
+          ),
+        },
+      );
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        status?: string;
+        error?: string;
+        detail?: string;
+        payment?: { txHash?: string };
+      } | null;
+
+      if (!res.ok || !body?.ok) {
+        setRowFeedback((prev) => ({
+          ...prev,
+          [approvalId]: {
+            tone: "error",
+            text: body?.detail || body?.error || `Failed (${res.status})`,
+          },
+        }));
+      } else {
+        setRowFeedback((prev) => ({
+          ...prev,
+          [approvalId]: {
+            tone: "ok",
+            text:
+              action === "approve"
+                ? body.payment?.txHash
+                  ? `Executed (${shortValue(body.payment.txHash, 8, 6)})`
+                  : "Approved and executed."
+                : "Rejected — zero funds moved.",
+          },
+        }));
+        if (action === "approve") {
+          onPaymentSettled?.();
+        }
+      }
+      await refreshApprovals();
+    } catch {
+      setRowFeedback((prev) => ({
+        ...prev,
+        [approvalId]: {
+          tone: "error",
+          text: "Network error submitting operator decision.",
+        },
+      }));
+    } finally {
+      setRowBusyId(null);
+    }
+  }
+
+  const mcpEndpointUrl = `${origin}${mcpManifest?.endpoint || "/api/mcp"}`;
+  const mcpConfigSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        earmark: {
+          type: "http",
+          url: mcpEndpointUrl,
+          headers: {
+            Authorization: "Bearer <YOUR_EARMARK_TOKEN>",
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  async function handleCopyMcpConfig() {
+    try {
+      await navigator.clipboard.writeText(mcpConfigSnippet);
+      setCopiedConfig(true);
+      setTimeout(() => setCopiedConfig(false), 2000);
+    } catch {
+      setCopiedConfig(false);
+    }
+  }
+
+  return (
+    <section
+      aria-label="v2 Firewall and Operator Control Center"
+      style={{
+        marginTop: "16px",
+        background: "#fff",
+        border: "1px solid #e4e6e0",
+        borderRadius: "20px",
+        padding: "18px 20px",
+        color: "#11161c",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: "10px",
+          marginBottom: "14px",
+        }}
+      >
+        <div>
+          <h3
+            style={{
+              margin: 0,
+              fontSize: "12px",
+              fontFamily: "var(--font-mono)",
+              letterSpacing: "0.06em",
+              color: "#5b6470",
+              textTransform: "uppercase",
+            }}
+          >
+            v2 Firewall &amp; Operator Control Center
+          </h3>
+          <p
+            style={{
+              margin: "3px 0 0",
+              fontSize: "12.5px",
+              color: "#5b6470",
+            }}
+          >
+            Multi-rail execution, EU AI Act Art. 14 step-up approvals, and
+            external MCP agent onboarding.
+          </p>
+        </div>
+        <span
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: "11px",
+            color: "#5b6470",
+            background: "#f3f4f1",
+            border: "1px solid #e4e6e0",
+            borderRadius: "999px",
+            padding: "3px 10px",
+          }}
+        >
+          neon-policy-v1
+        </span>
+      </div>
+
+      <div
+        role="tablist"
+        aria-label="Operator Control Center Tabs"
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: "6px",
+          padding: "4px",
+          background: "#f3f4f1",
+          border: "1px solid #e4e6e0",
+          borderRadius: "12px",
+          marginBottom: "16px",
+        }}
+      >
+        {(
+          [
+            { id: "rails", label: "Payment Rails & Unified Pay" },
+            { id: "approvals", label: "Step-Up Approvals" },
+            { id: "mcp", label: "Connect Agent (MCP)" },
+          ] as const
+        ).map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tab.id)}
+              style={{
+                flex: "1 1 auto",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "6px",
+                padding: "7px 12px",
+                borderRadius: "9px",
+                border: active ? "1px solid #d5d8d0" : "1px solid transparent",
+                background: active ? "#fff" : "transparent",
+                color: active ? "#0d131a" : "#5b6470",
+                fontSize: "12.5px",
+                fontWeight: active ? 600 : 500,
+                cursor: "pointer",
+              }}
+            >
+              <span>{tab.label}</span>
+              {tab.id === "approvals" && pendingCount > 0 && (
+                <span
+                  style={{
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "10.5px",
+                    fontWeight: 600,
+                    background: "#fff9ec",
+                    color: "#7a4e0c",
+                    border: "1px solid #e6c68a",
+                    borderRadius: "999px",
+                    padding: "1px 6px",
+                  }}
+                >
+                  {pendingCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: PAYMENT RAILS & UNIFIED PAY */}
+      {activeTab === "rails" && (
+        <div style={{ display: "grid", gap: "14px" }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+              gap: "10px",
+            }}
+          >
+            {railsLoading ? (
+              <p style={{ margin: 0, fontSize: "12.5px", color: "#5b6470" }}>
+                Loading registered payment adapters…
+              </p>
+            ) : (
+              rails.map((rail) => {
+                const isSelected = selectedRail === rail.id;
+                return (
+                  <button
+                    key={rail.id}
+                    type="button"
+                    onClick={() => handleRailChange(rail.id)}
+                    style={{
+                      textAlign: "left",
+                      padding: "12px",
+                      borderRadius: "14px",
+                      border: isSelected
+                        ? "1px solid #0d131a"
+                        : "1px solid #e4e6e0",
+                      background: isSelected ? "#f9f9f7" : "#fff",
+                      cursor: "pointer",
+                      display: "grid",
+                      gap: "6px",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "6px",
+                      }}
+                    >
+                      <strong style={{ fontSize: "12.5px", color: "#11161c" }}>
+                        {rail.name}
+                      </strong>
+                      <span
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "10.5px",
+                          fontWeight: 600,
+                          background: "#f3f4f1",
+                          border: "1px solid #e4e6e0",
+                          borderRadius: "999px",
+                          padding: "2px 7px",
+                          color: "#11161c",
+                        }}
+                      >
+                        {rail.asset}
+                      </span>
+                    </div>
+                    <code
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "11px",
+                        color: "#5b6470",
+                        wordBreak: "break-all",
+                      }}
+                    >
+                      {rail.id} · {shortValue(rail.network, 14, 6)}
+                    </code>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: "4px",
+                        marginTop: "2px",
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: "10.5px",
+                          padding: "2px 7px",
+                          borderRadius: "999px",
+                          background: rail.gasSponsored ? "#ddf3ea" : "#f3f4f1",
+                          color: rail.gasSponsored ? "#0b6b4f" : "#5b6470",
+                          border: rail.gasSponsored
+                            ? "1px solid #a8dfc8"
+                            : "1px solid #e4e6e0",
+                        }}
+                      >
+                        {rail.gasSponsored
+                          ? "Gas Sponsored"
+                          : "Self-Funded Gas"}
+                      </span>
+                      {rail.requiresAllowlist && (
+                        <span
+                          style={{
+                            fontSize: "10.5px",
+                            padding: "2px 7px",
+                            borderRadius: "999px",
+                            background: "#f3f4f1",
+                            color: "#5b6470",
+                            border: "1px solid #e4e6e0",
+                          }}
+                        >
+                          Allowlist
+                        </span>
+                      )}
+                      {rail.supportsMemo && (
+                        <span
+                          style={{
+                            fontSize: "10.5px",
+                            padding: "2px 7px",
+                            borderRadius: "999px",
+                            background: "#f3f4f1",
+                            color: "#5b6470",
+                            border: "1px solid #e4e6e0",
+                          }}
+                        >
+                          Memo
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div
+            style={{
+              padding: "14px",
+              borderRadius: "14px",
+              border: "1px solid #e4e6e0",
+              background: "#f9f9f7",
+              display: "grid",
+              gap: "10px",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "8px",
+              }}
+            >
+              <strong style={{ fontSize: "13px", color: "#11161c" }}>
+                Execute via Policy Firewall
+              </strong>
+              <span
+                style={{
+                  fontFamily: "var(--font-mono)",
+                  fontSize: "11px",
+                  color: "#5b6470",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                }}
+              >
+                <span>Key: {shortValue(idempotencyKey, 8, 4)}</span>
+                <button
+                  type="button"
+                  onClick={() => setIdempotencyKey(generateIntentKey())}
+                  style={{
+                    background: "#fff",
+                    border: "1px solid #d5d8d0",
+                    borderRadius: "6px",
+                    padding: "2px 6px",
+                    fontSize: "10.5px",
+                    color: "#11161c",
+                    cursor: "pointer",
+                  }}
+                >
+                  New key
+                </button>
+              </span>
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                gap: "8px",
+              }}
+            >
+              <label
+                style={{
+                  display: "grid",
+                  gap: "4px",
+                  fontSize: "11.5px",
+                  color: "#5b6470",
+                }}
+              >
+                <span>Payment Rail</span>
+                <select
+                  value={selectedRail}
+                  onChange={(e) => handleRailChange(e.target.value as RailId)}
+                  style={{
+                    background: "#fff",
+                    border: "1px solid #d5d8d0",
+                    borderRadius: "8px",
+                    padding: "7px 8px",
+                    fontSize: "12.5px",
+                    color: "#11161c",
+                  }}
+                >
+                  <option value="x402-concordium">
+                    x402-concordium (CCD)
+                  </option>
+                  <option value="direct-transfer-concordium">
+                    direct-transfer-concordium (CCD)
+                  </option>
+                  <option value="evm-erc20-base-sepolia">
+                    evm-erc20-base-sepolia (USDC)
+                  </option>
+                </select>
+              </label>
+
+              {selectedRail === "x402-concordium" ? (
+                <label
+                  style={{
+                    display: "grid",
+                    gap: "4px",
+                    fontSize: "11.5px",
+                    color: "#5b6470",
+                  }}
+                >
+                  <span>x402 Tool</span>
+                  <select
+                    value={toolId}
+                    onChange={(e) => {
+                      setToolId(e.target.value);
+                      setIdempotencyKey(generateIntentKey());
+                    }}
+                    style={{
+                      background: "#fff",
+                      border: "1px solid #d5d8d0",
+                      borderRadius: "8px",
+                      padding: "7px 8px",
+                      fontSize: "12.5px",
+                      color: "#11161c",
+                    }}
+                  >
+                    {X402_TOOL_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <>
+                  <label
+                    style={{
+                      display: "grid",
+                      gap: "4px",
+                      fontSize: "11.5px",
+                      color: "#5b6470",
+                    }}
+                  >
+                    <span>
+                      {selectedRail === "evm-erc20-base-sepolia"
+                        ? "Recipient (0x 42-char EVM)"
+                        : "Recipient (bare 50-char Base58)"}
+                    </span>
+                    <input
+                      type="text"
+                      value={recipientAddress}
+                      onChange={(e) => setRecipientAddress(e.target.value)}
+                      placeholder={
+                        selectedRail === "evm-erc20-base-sepolia"
+                          ? "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+                          : "4N88F7PSsYCgw1NNUKFz1AVthSVeSgbrpfJQu9zhJkYC9wdMqU"
+                      }
+                      style={{
+                        background: "#fff",
+                        border: "1px solid #d5d8d0",
+                        borderRadius: "8px",
+                        padding: "7px 8px",
+                        fontSize: "12px",
+                        fontFamily: "var(--font-mono)",
+                        color: "#11161c",
+                      }}
+                    />
+                  </label>
+                  <label
+                    style={{
+                      display: "grid",
+                      gap: "4px",
+                      fontSize: "11.5px",
+                      color: "#5b6470",
+                    }}
+                  >
+                    <span>
+                      {selectedRail === "evm-erc20-base-sepolia"
+                        ? "Amount (microUSDC, 6 dec)"
+                        : "Amount (microCCD, 6 dec)"}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={
+                        selectedRail === "evm-erc20-base-sepolia"
+                          ? amountMicroUsdc
+                          : amountMicroCcd
+                      }
+                      onChange={(e) =>
+                        selectedRail === "evm-erc20-base-sepolia"
+                          ? setAmountMicroUsdc(e.target.value)
+                          : setAmountMicroCcd(e.target.value)
+                      }
+                      style={{
+                        background: "#fff",
+                        border: "1px solid #d5d8d0",
+                        borderRadius: "8px",
+                        padding: "7px 8px",
+                        fontSize: "12px",
+                        fontFamily: "var(--font-mono)",
+                        color: "#11161c",
+                      }}
+                    />
+                  </label>
+                  <label
+                    style={{
+                      display: "grid",
+                      gap: "4px",
+                      fontSize: "11.5px",
+                      color: "#5b6470",
+                    }}
+                  >
+                    <span>Memo (optional)</span>
+                    <input
+                      type="text"
+                      value={memo}
+                      onChange={(e) => setMemo(e.target.value)}
+                      placeholder="Invoice or purpose"
+                      style={{
+                        background: "#fff",
+                        border: "1px solid #d5d8d0",
+                        borderRadius: "8px",
+                        padding: "7px 8px",
+                        fontSize: "12.5px",
+                        color: "#11161c",
+                      }}
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "10px",
+              }}
+            >
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "7px",
+                  fontSize: "12px",
+                  color: "#11161c",
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={requireApproval}
+                  onChange={(e) => setRequireApproval(e.target.checked)}
+                />
+                <span>
+                  Require Step-Up Human Approval (
+                  <code style={{ fontFamily: "var(--font-mono)" }}>
+                    requireApproval
+                  </code>
+                  )
+                </span>
+              </label>
+
+              <button
+                type="button"
+                disabled={execBusy}
+                onClick={() => void handleUnifiedExecute()}
+                style={{
+                  background: "#0d131a",
+                  color: "#fff",
+                  border: "1px solid #0d131a",
+                  borderRadius: "10px",
+                  padding: "8px 14px",
+                  fontSize: "12.5px",
+                  fontWeight: 500,
+                  cursor: execBusy ? "not-allowed" : "pointer",
+                  opacity: execBusy ? 0.6 : 1,
+                }}
+              >
+                {execBusy
+                  ? "Evaluating Firewall…"
+                  : authenticated
+                    ? "Execute via Policy Firewall"
+                    : "Connect Wallet to Execute"}
+              </button>
+            </div>
+
+            {execFeedback && (
+              <div
+                role="status"
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  fontSize: "12px",
+                  lineHeight: 1.5,
+                  border:
+                    execFeedback.kind === "settled"
+                      ? "1px solid #a8dfc8"
+                      : execFeedback.kind === "pending"
+                        ? "1px solid #e6c68a"
+                        : "1px solid #f5b5b0",
+                  background:
+                    execFeedback.kind === "settled"
+                      ? "#ddf3ea"
+                      : execFeedback.kind === "pending"
+                        ? "#fff9ec"
+                        : "#ffebe9",
+                  color:
+                    execFeedback.kind === "settled"
+                      ? "#0b6b4f"
+                      : execFeedback.kind === "pending"
+                        ? "#7a4e0c"
+                        : "#b3261e",
+                }}
+              >
+                {execFeedback.kind === "settled" && (
+                  <div style={{ display: "grid", gap: "4px" }}>
+                    <strong>
+                      {execFeedback.idempotentReplay
+                        ? "IDEMPOTENT REPLAY (200)"
+                        : "SETTLED ON-CHAIN (200)"}{" "}
+                      · {execFeedback.rail}
+                    </strong>
+                    <span>
+                      {execFeedback.amountMinor && execFeedback.asset
+                        ? formatMinorWithAsset(
+                            execFeedback.amountMinor,
+                            execFeedback.asset,
+                          )
+                        : ""}{" "}
+                      {execFeedback.txHash && (
+                        <>
+                          · Tx{" "}
+                          {execFeedback.explorerUrl ? (
+                            <a
+                              href={execFeedback.explorerUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                color: "inherit",
+                                fontFamily: "var(--font-mono)",
+                                textDecoration: "underline",
+                              }}
+                            >
+                              {shortValue(execFeedback.txHash, 10, 8)} ↗
+                            </a>
+                          ) : (
+                            <code>{shortValue(execFeedback.txHash, 10, 8)}</code>
+                          )}
+                        </>
+                      )}
+                    </span>
+                  </div>
+                )}
+
+                {execFeedback.kind === "pending" && (
+                  <div style={{ display: "grid", gap: "4px" }}>
+                    <strong>
+                      PENDING_APPROVAL (202) · EU AI Act Art. 14 Step-Up Queued
+                    </strong>
+                    <span>
+                      Approval ID:{" "}
+                      <code style={{ fontFamily: "var(--font-mono)" }}>
+                        {execFeedback.approvalId}
+                      </code>{" "}
+                      {execFeedback.expiresAt
+                        ? `· Expires ${new Date(execFeedback.expiresAt).toLocaleTimeString()}`
+                        : ""}
+                    </span>
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("approvals")}
+                        style={{
+                          background: "#fff",
+                          color: "#7a4e0c",
+                          border: "1px solid #e6c68a",
+                          borderRadius: "8px",
+                          padding: "3px 9px",
+                          fontSize: "11.5px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        View in Step-Up Approvals Queue →
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {execFeedback.kind === "blocked" && (
+                  <div style={{ display: "grid", gap: "3px" }}>
+                    <strong>
+                      BLOCKED PRE-SIGN ({execFeedback.httpStatus}) ·{" "}
+                      {execFeedback.error}
+                    </strong>
+                    {execFeedback.detail && <span>{execFeedback.detail}</span>}
+                    {execFeedback.mandateCurrency &&
+                      execFeedback.railCurrency && (
+                        <span style={{ fontFamily: "var(--font-mono)", fontSize: "11px" }}>
+                          Mandate: {execFeedback.mandateCurrency} ≠ Rail:{" "}
+                          {execFeedback.railCurrency} · Gas: Not signed
+                        </span>
+                      )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: STEP-UP APPROVALS QUEUE */}
+      {activeTab === "approvals" && (
+        <div style={{ display: "grid", gap: "10px" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "8px",
+            }}
+          >
+            <span style={{ fontSize: "12.5px", color: "#5b6470" }}>
+              EU AI Act Article 14 human oversight queue (15-min default TTL).
+            </span>
+            <button
+              type="button"
+              disabled={approvalsLoading || !authenticated}
+              onClick={() => void refreshApprovals()}
+              style={{
+                background: "#f3f4f1",
+                color: "#11161c",
+                border: "1px solid #d5d8d0",
+                borderRadius: "8px",
+                padding: "5px 10px",
+                fontSize: "12px",
+                fontWeight: 500,
+                cursor:
+                  approvalsLoading || !authenticated
+                    ? "not-allowed"
+                    : "pointer",
+                opacity: approvalsLoading || !authenticated ? 0.55 : 1,
+              }}
+            >
+              {approvalsLoading ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+
+          {isJudgeSandbox && (
+            <div
+              style={{
+                padding: "8px 12px",
+                borderRadius: "10px",
+                border: "1px solid #e6c68a",
+                background: "#fff9ec",
+                color: "#7a4e0c",
+                fontSize: "12px",
+              }}
+            >
+              <strong>Read-only Judge Sandbox:</strong> You can queue step-up
+              approvals and inspect them here, but operator Approve / Reject
+              mutations are locked in sandbox mode.
+            </div>
+          )}
+
+          {!authenticated ? (
+            <p style={{ margin: 0, fontSize: "12.5px", color: "#5b6470" }}>
+              Connect your Concordium Wallet or open <code>/judge</code> to view
+              scoped step-up approvals.
+            </p>
+          ) : approvalsError ? (
+            <p style={{ margin: 0, fontSize: "12.5px", color: "#b3261e" }}>
+              {approvalsError}
+            </p>
+          ) : approvals.length === 0 ? (
+            <p style={{ margin: 0, fontSize: "12.5px", color: "#5b6470" }}>
+              No step-up approval requests yet. Enable{" "}
+              <code>requireApproval</code> in Tab 1 to queue one.
+            </p>
+          ) : (
+            <div style={{ display: "grid", gap: "8px" }}>
+              {approvals.map((item) => {
+                const badge = approvalBadgeColors(item.status);
+                const busy = rowBusyId === item.id;
+                const fb = rowFeedback[item.id];
+                return (
+                  <div
+                    key={item.id}
+                    style={{
+                      padding: "12px",
+                      borderRadius: "12px",
+                      border: "1px solid #e4e6e0",
+                      background: "#f9f9f7",
+                      display: "grid",
+                      gap: "6px",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: "8px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontFamily: "var(--font-mono)",
+                            fontSize: "10.5px",
+                            fontWeight: 600,
+                            padding: "2px 8px",
+                            borderRadius: "999px",
+                            background: badge.bg,
+                            color: badge.color,
+                            border: `1px solid ${badge.border}`,
+                          }}
+                        >
+                          {item.status}
+                        </span>
+                        <strong style={{ fontSize: "12.5px" }}>
+                          {formatMinorWithAsset(
+                            item.amountMinor,
+                            item.currency,
+                          )}
+                        </strong>
+                        <code
+                          style={{
+                            fontFamily: "var(--font-mono)",
+                            fontSize: "11px",
+                            color: "#5b6470",
+                          }}
+                        >
+                          {item.rail}
+                        </code>
+                      </div>
+                      <span
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "11px",
+                          color: "#5b6470",
+                        }}
+                      >
+                        Expires {new Date(item.expiresAt).toLocaleString()}
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: "12px",
+                        fontSize: "11.5px",
+                        color: "#5b6470",
+                        fontFamily: "var(--font-mono)",
+                      }}
+                    >
+                      <span title={item.destination}>
+                        To: {shortValue(item.destination, 10, 6)}
+                      </span>
+                      <span title={item.requestId}>
+                        Req: {shortValue(item.requestId, 12, 6)}
+                      </span>
+                      {item.txHash && (
+                        <a
+                          href={buildApprovalExplorerUrl(
+                            item.rail,
+                            item.txHash,
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ color: "#0b6b4f", textDecoration: "underline" }}
+                        >
+                          Tx {shortValue(item.txHash, 8, 6)} ↗
+                        </a>
+                      )}
+                    </div>
+
+                    {item.status === "PENDING" && (
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          flexWrap: "wrap",
+                          marginTop: "4px",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          disabled={isJudgeSandbox || busy}
+                          title={
+                            isJudgeSandbox
+                              ? "Read-only Judge Sandbox"
+                              : "Approve and execute this payment on-chain"
+                          }
+                          onClick={() =>
+                            void handleApprovalDecision(item.id, "approve")
+                          }
+                          style={{
+                            background: "#0d131a",
+                            color: "#fff",
+                            border: "1px solid #0d131a",
+                            borderRadius: "8px",
+                            padding: "5px 11px",
+                            fontSize: "12px",
+                            fontWeight: 500,
+                            cursor:
+                              isJudgeSandbox || busy
+                                ? "not-allowed"
+                                : "pointer",
+                            opacity: isJudgeSandbox || busy ? 0.5 : 1,
+                          }}
+                        >
+                          {busy ? "Working…" : "Approve & Execute"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isJudgeSandbox || busy}
+                          title={
+                            isJudgeSandbox
+                              ? "Read-only Judge Sandbox"
+                              : "Reject this payment without moving funds"
+                          }
+                          onClick={() =>
+                            void handleApprovalDecision(item.id, "reject")
+                          }
+                          style={{
+                            background: "#fff",
+                            color: "#b3261e",
+                            border: "1px solid #f5b5b0",
+                            borderRadius: "8px",
+                            padding: "5px 11px",
+                            fontSize: "12px",
+                            fontWeight: 500,
+                            cursor:
+                              isJudgeSandbox || busy
+                                ? "not-allowed"
+                                : "pointer",
+                            opacity: isJudgeSandbox || busy ? 0.5 : 1,
+                          }}
+                        >
+                          Reject
+                        </button>
+                        {isJudgeSandbox && (
+                          <span style={{ fontSize: "11.5px", color: "#7a4e0c" }}>
+                            Read-only Judge Sandbox
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {fb && (
+                      <span
+                        style={{
+                          fontSize: "11.5px",
+                          color: fb.tone === "ok" ? "#0b6b4f" : "#b3261e",
+                        }}
+                      >
+                        {fb.text}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: CONNECT EXTERNAL AGENT (MCP) */}
+      {activeTab === "mcp" && (
+        <div style={{ display: "grid", gap: "12px" }}>
+          {mcpLoading ? (
+            <p style={{ margin: 0, fontSize: "12.5px", color: "#5b6470" }}>
+              Loading MCP server manifest…
+            </p>
+          ) : (
+            <>
+              <div
+                style={{
+                  padding: "12px 14px",
+                  borderRadius: "12px",
+                  border: "1px solid #e4e6e0",
+                  background: "#f9f9f7",
+                  display: "grid",
+                  gap: "6px",
+                  fontSize: "12px",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "8px",
+                  }}
+                >
+                  <strong>
+                    {mcpManifest?.name || "earmark-mcp"} v
+                    {mcpManifest?.version || "2.0.0"}
+                  </strong>
+                  <span
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "11px",
+                      color: "#0b6b4f",
+                      background: "#ddf3ea",
+                      border: "1px solid #a8dfc8",
+                      borderRadius: "999px",
+                      padding: "2px 8px",
+                    }}
+                  >
+                    MCP {mcpManifest?.protocolVersion || "2025-03-26"} ·
+                    Streamable HTTP
+                  </span>
+                </div>
+                <div style={{ fontFamily: "var(--font-mono)", fontSize: "11.5px" }}>
+                  Endpoint: <strong>{mcpEndpointUrl}</strong>
+                </div>
+                <div style={{ color: "#5b6470", fontSize: "11.5px" }}>
+                  Auth: <code>Cookie: earmark_session=...</code> or{" "}
+                  <code>Authorization: Bearer &lt;token&gt;</code>
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gap: "6px" }}>
+                <strong style={{ fontSize: "12.5px" }}>
+                  Registered Tools ({mcpManifest?.tools.length ?? 0})
+                </strong>
+                <div style={{ display: "grid", gap: "6px" }}>
+                  {(mcpManifest?.tools ?? []).map((tool) => (
+                    <div
+                      key={tool.name}
+                      style={{
+                        padding: "9px 12px",
+                        borderRadius: "10px",
+                        border: "1px solid #e4e6e0",
+                        background: "#fff",
+                        display: "grid",
+                        gap: "2px",
+                      }}
+                    >
+                      <code
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          color: "#0d131a",
+                        }}
+                      >
+                        {tool.name}
+                      </code>
+                      <span
+                        style={{
+                          fontSize: "12px",
+                          color: "#5b6470",
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        {tool.description}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gap: "6px" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                  }}
+                >
+                  <strong style={{ fontSize: "12.5px" }}>
+                    MCP Client JSON Config
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyMcpConfig()}
+                    style={{
+                      background: "#0d131a",
+                      color: "#fff",
+                      border: "1px solid #0d131a",
+                      borderRadius: "8px",
+                      padding: "5px 11px",
+                      fontSize: "11.5px",
+                      fontWeight: 500,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {copiedConfig ? "Copied!" : "Copy JSON Config"}
+                  </button>
+                </div>
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: "12px",
+                    borderRadius: "10px",
+                    border: "1px solid #e4e6e0",
+                    background: "#f9f9f7",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "11.5px",
+                    lineHeight: 1.45,
+                    overflowX: "auto",
+                    color: "#11161c",
+                  }}
+                >
+                  {mcpConfigSnippet}
+                </pre>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
