@@ -1,18 +1,41 @@
 import "server-only";
+import { privateKeyToAccount } from "viem/accounts";
 import { directTransferConcordiumAdapter } from "./direct-transfer-concordium";
 import { evmErc20BaseSepoliaAdapter } from "./evm-erc20-base-sepolia";
 import {
   PaymentAdapterError,
   type PaymentAdapter,
+  type PaymentAdapterCapabilities,
   type PaymentRailId,
 } from "./types";
 import { x402ConcordiumAdapter } from "./x402-concordium";
+
+export type EnrichedPaymentRail =
+  | PaymentAdapterCapabilities
+  | (PaymentAdapterCapabilities & {
+      configured: boolean;
+      agentAddress: `0x${string}` | null;
+      agentExplorerUrl: string | null;
+    });
 
 const ADAPTER_REGISTRY: Readonly<Record<PaymentRailId, PaymentAdapter>> = {
   "x402-concordium": x402ConcordiumAdapter,
   "direct-transfer-concordium": directTransferConcordiumAdapter,
   "evm-erc20-base-sepolia": evmErc20BaseSepoliaAdapter,
 };
+
+export function getPublicEvmAgentAddress(): `0x${string}` | null {
+  try {
+    const raw = process.env.EVM_AGENT_PRIVATE_KEY?.trim();
+    if (!raw || !/^(0x)?[0-9a-fA-F]{64}$/.test(raw)) {
+      return null;
+    }
+    const pk = (raw.startsWith("0x") ? raw : `0x${raw}`) as `0x${string}`;
+    return privateKeyToAccount(pk).address;
+  } catch {
+    return null;
+  }
+}
 
 export function isPaymentRailId(value: unknown): value is PaymentRailId {
   return (
@@ -36,4 +59,21 @@ export function listPaymentAdapters(): readonly PaymentAdapter[] {
     directTransferConcordiumAdapter,
     evmErc20BaseSepoliaAdapter,
   ];
+}
+
+export function listEnrichedPaymentRails(): EnrichedPaymentRail[] {
+  const evmAgentAddress = getPublicEvmAgentAddress();
+  return listPaymentAdapters().map((adapter) => {
+    if (adapter.id === "evm-erc20-base-sepolia") {
+      return {
+        ...adapter.capabilities,
+        configured: evmAgentAddress !== null,
+        agentAddress: evmAgentAddress,
+        agentExplorerUrl: evmAgentAddress
+          ? `https://sepolia.basescan.org/address/${evmAgentAddress}`
+          : null,
+      };
+    }
+    return adapter.capabilities;
+  });
 }

@@ -12,8 +12,11 @@ import {
 import { isJudgeSandbox } from "../concordium-session";
 import { POLICY_VERSION } from "../concordium-settle-engine";
 import { listOwnerApprovals } from "../payment-adapters/approvals";
-import { executeUnifiedPayment } from "../payment-adapters/executor";
-import { listPaymentAdapters } from "../payment-adapters/registry";
+import {
+  executeUnifiedPayment,
+  resolveMandateCurrency,
+} from "../payment-adapters/executor";
+import { listEnrichedPaymentRails } from "../payment-adapters/registry";
 import { buildMultichainTxUrl } from "../x402-router";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26" as const;
@@ -259,6 +262,7 @@ async function handleBalanceTool(
 
   let pool: pg.Pool | undefined;
   let mandateId: string | null = null;
+  let mandateCurrency: string | null = null;
   let capMinor = "0";
   let consumedMinor = "0";
   let reservedMinor = "0";
@@ -271,13 +275,14 @@ async function handleBalanceTool(
     const res = await pool.query<{
       id: string;
       status: string;
+      currency: string;
       cap_minor: string;
       consumed_minor: string;
       reserved_minor: string;
       per_transaction_minor: string;
       expires_at: Date;
     }>(
-      `SELECT id::text, status, cap_minor::text, consumed_minor::text,
+      `SELECT id::text, status, currency, cap_minor::text, consumed_minor::text,
               reserved_minor::text, per_transaction_minor::text, expires_at
        FROM earmark_paypal.mandates
        WHERE owner_address = $1
@@ -288,6 +293,7 @@ async function handleBalanceTool(
     const row = res.rows[0];
     if (row && row.status === "ACTIVE") {
       mandateId = row.id;
+      mandateCurrency = resolveMandateCurrency(row.currency, ownerAddress);
       capMinor = row.cap_minor;
       consumedMinor = row.consumed_minor;
       reservedMinor = row.reserved_minor;
@@ -331,6 +337,7 @@ async function handleBalanceTool(
     availableAllowanceMicroCcd,
     mandate: {
       ...(mandateId ? { id: mandateId } : {}),
+      ...(mandateCurrency ? { currency: mandateCurrency } : {}),
       capMinor,
       consumedMinor,
       reservedMinor,
@@ -562,7 +569,7 @@ export async function callMcpTool(params: {
   const { name, args, ownerAddress, requestUrl } = params;
 
   if (name === "earmark_list_rails") {
-    const rails = listPaymentAdapters().map((adapter) => adapter.capabilities);
+    const rails = listEnrichedPaymentRails();
     return textResult({
       ok: true,
       policyVersion: POLICY_VERSION,

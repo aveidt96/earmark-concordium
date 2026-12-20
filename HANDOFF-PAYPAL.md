@@ -8,8 +8,16 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-20: REST/MCP parity for `earmark_list_rails` and explicit
+  `mandate.currency` on `earmark_balance` (`fix/mcp-rails-parity`).** Extracted
+  `getPublicEvmAgentAddress()` into `listEnrichedPaymentRails()` in
+  `web/src/lib/payment-adapters/registry.ts`, reused by both
+  `GET /api/payments/rails` and MCP `earmark_list_rails`. Added resolved
+  `mandate.currency` via `resolveMandateCurrency(row.currency, ownerAddress)` to
+  MCP `earmark_balance`.
+
 - **2026-12-20: Public `0x` EVM agent address exposed on
-  `GET /api/payments/rails` (`feat/expose-evm-agent-address`).** Derived strictly
+  `GET /api/payments/rails` (deployed to `main` `8db50af`).** Derived strictly
   server-side from `EVM_AGENT_PRIVATE_KEY` via `viem/accounts`
   `privateKeyToAccount` inside a `try/catch` (returning `null` on missing or
   malformed keys); attaches `configured`, `agentAddress`, and
@@ -10535,3 +10543,17 @@ Changes:
 
 Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax check run on `web/src/app/api/payments/rails/route.ts`; full TypeScript + Next.js build verified via Vercel Preview before merging to `main` (no local `node_modules` in this VM).
+
+### 2026-12-20 — REST/MCP parity for `earmark_list_rails` & `earmark_balance` currency (`fix/mcp-rails-parity`)
+
+Request: Extract `getPublicEvmAgentAddress()` into a shared `listEnrichedPaymentRails()` helper in `web/src/lib/payment-adapters/registry.ts`, reuse it in both `GET /api/payments/rails` and MCP `earmark_list_rails`, add explicit `mandate.currency` on MCP `earmark_balance`, verify via Vercel Preview, merge to `main`, and re-verify live production.
+
+Changes:
+- Branch: created `fix/mcp-rails-parity` off `main` (`8db50af5e9798d0f0d5ab4dcff506dee0aaea954`).
+- `web/src/lib/payment-adapters/registry.ts`: added `EnrichedPaymentRail`, `getPublicEvmAgentAddress()` (validates `/^(0x)?[0-9a-fA-F]{64}$/`, derives public `0x` address only inside `try/catch`), and `listEnrichedPaymentRails()` attaching `configured`, `agentAddress`, and `agentExplorerUrl` to `evm-erc20-base-sepolia`.
+- `web/src/app/api/payments/rails/route.ts`: simplified to call `listEnrichedPaymentRails()`.
+- `web/src/lib/mcp/tools.ts`: updated `earmark_list_rails` to call `listEnrichedPaymentRails()`, and updated `handleBalanceTool` (`earmark_balance`) to select `currency` and attach `resolveMandateCurrency(row.currency, ownerAddress)` onto `mandate` without removing any existing fields.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax validation run on `registry.ts`, `rails/route.ts`, and `mcp/tools.ts`; full TypeScript + Next.js build verified via Vercel Preview before merging to `main` (no local `node_modules` in this VM).
