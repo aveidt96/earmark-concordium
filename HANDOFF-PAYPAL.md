@@ -8,6 +8,14 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-20: Public `0x` EVM agent address exposed on
+  `GET /api/payments/rails` (`feat/expose-evm-agent-address`).** Derived strictly
+  server-side from `EVM_AGENT_PRIVATE_KEY` via `viem/accounts`
+  `privateKeyToAccount` inside a `try/catch` (returning `null` on missing or
+  malformed keys); attaches `configured`, `agentAddress`, and
+  `agentExplorerUrl` to the `evm-erc20-base-sepolia` entry with zero secret
+  exposure.
+
 - **2026-12-17: Earmark `v2.0.0` released on `main` (annotated tag `v2.0.0`,
   preserving `v1.0-hackathon-submission` at `ac26158`).** Updated `README.md`
   with the v2.0.0 release overview, 7-stage fail-closed execution pipeline,
@@ -10515,3 +10523,15 @@ Changes:
 Checks and limitations:
 - Verified `git diff --stat web/src/` is completely empty (docs-only commit) and zero em dashes in `README.md`.
 - Confirmed `v1.0-hackathon-submission` remains at `ac26158654121823230c0e5d51adc199564552d4`.
+
+### 2026-12-20 — Expose public `0x` EVM agent address on `GET /api/payments/rails` (`feat/expose-evm-agent-address`)
+
+Request: Expose the derived public `0x` EVM agent address (never the private key) on the `evm-erc20-base-sepolia` entry of `GET /api/payments/rails` so the operator can inspect Base Sepolia balances and fund the wallet from a browser.
+
+Changes:
+- Branch: created `feat/expose-evm-agent-address` off `main` (`2490dedafb69c03594b8781993a9bf4783e5117b`).
+- `web/src/app/api/payments/rails/route.ts`: added `getPublicEvmAgentAddress()` validating `EVM_AGENT_PRIVATE_KEY` against `/^(0x)?[0-9a-fA-F]{64}$/`, normalizing `0x`, and deriving only `privateKeyToAccount(pk).address` inside a `try/catch`; attached `configured`, `agentAddress`, and `agentExplorerUrl` (`https://sepolia.basescan.org/address/<address>`) to `evm-erc20-base-sepolia`. No key material or raw errors are returned or logged.
+- `HANDOFF-PAYPAL.md`: updated current-state summary and recorded this session.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` syntax check run on `web/src/app/api/payments/rails/route.ts`; full TypeScript + Next.js build verified via Vercel Preview before merging to `main` (no local `node_modules` in this VM).
