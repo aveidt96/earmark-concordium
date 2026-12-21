@@ -8,9 +8,20 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
-- **2026-12-21: Phase 1 UI/UX Firewall cleanup implemented on branch
-  `feat/v2.1-firewall-ux` (awaiting Vercel Preview review; `main` `5cd26a6`,
-  `backup/v2.0.1-baseline` `5cd26a6`, and `v2.0.1` `b71fd27` untouched).**
+- **2026-12-21: PR 2A Zero-Signup Interactive Demo Mode implemented on branch
+  `feat/v2.1-open-onboarding` (awaiting Vercel Preview review; `main` `d9bfaac`,
+  `backup/v2.1-phase1-baseline` `d9bfaac`, `backup/v2.0.1-baseline` `5cd26a6`,
+  and `v2.0.1` `b71fd27` untouched).** Added pure, side-effect-free in-memory
+  firewall simulator `web/src/lib/demo-firewall-simulator.ts` (`10.00 USDC` +
+  `2.50 CCD` simulated mandates, deterministic idempotency / currency / allowlist
+  / cap / Art. 14 step-up HITL approve & reject rules, `sim_tx_` receipt IDs
+  with zero `0x` hashes or explorer links) and integrated isolated `demoMode`
+  into `web/src/components/v2-operator-panels.tsx` (no `localStorage`, zero
+  backend API/lib/auth/DB edits).
+
+- **2026-12-21: Phase 1 UI/UX Firewall cleanup merged & deployed to `main`
+  (`d9bfaac`, `6/6 PASS` live production smoke checks; backup branch
+  `backup/v2.1-phase1-baseline` saved at `d9bfaac`).**
   Promoted `V2OperatorControlCenter` above `PurchasingChat` on `/` with a
   concise v2 Firewall hero strip and clickable `v2.0.1` BaseScan proof link
   (`0xe43a...3d6ad`), added default-ON Active Mandate <-> Payment Rail
@@ -10638,3 +10649,41 @@ Checks and limitations:
 - `git diff --stat` confirmed zero edits under `web/src/app/api/`, `web/src/lib/`, or `database/`.
 - `node_modules` is not installed in this VM, so `npm run typecheck --workspace @flint/web`, `npm test --workspace @flint/web`, and `npm run build --workspace @flint/web` were not executed locally and will be verified by the Vercel Preview build for `feat/v2.1-firewall-ux`.
 - Rollback safety preserved: `main` (`5cd26a6bd35091f55fc69bf3fe89c23adf2ad52f`), `backup/v2.0.1-baseline` (`5cd26a6bd35091f55fc69bf3fe89c23adf2ad52f`), and tag `v2.0.1` (`b71fd27299439e4b8df5463501126e5a20632408`) remain untouched.
+
+### 2026-12-21 — PR 2A Zero-Signup Interactive Demo Mode (`feat/v2.1-open-onboarding`)
+
+Request: Implement PR 2A (Zero-Signup Interactive Demo Mode) strictly on `feat/v2.1-open-onboarding` off `main` (`d9bfaac4d9d339007987aeb81f6203bf6c0d116f`) with zero edits under `web/src/app/api/`, `web/src/lib/payment-adapters/`, `web/src/lib/concordium-session.ts`, `database/`, or env files, and preserving all rollback refs (`main`, `backup/v2.0.1-baseline`, `backup/v2.1-phase1-baseline`, tag `v2.0.1`).
+
+Changes:
+- Added `web/src/lib/demo-firewall-simulator.ts`: pure, side-effect-free in-memory firewall simulator with zero network, wallet, storage, or DB imports.
+  - `createDemoFirewallState()`: initializes two `SIM-DEMO` mandates (`10.00 USDC` / `10000000` microUSDC with allowlisted demo recipient `0x000000000000000000000000000000000000dEaD`; `2.50 CCD` / `2500000` microCCD with Concordium demo recipient and x402 tools), empty approvals/receipts lists, and idempotency cache.
+  - `simulateDemoMandateCreateOrRotate()`, `simulateDemoExecute()`, `simulateDemoApprove()`, `simulateDemoReject()`: enforce deterministic evaluation order (idempotency replay -> currency isolation `403 CURRENCY_MISMATCH` -> recipient format/allowlist `403 UNAPPROVED_MERCHANT` -> remaining cap `403 CAP_EXCEEDED` -> Art. 14 step-up gate `202 PENDING_APPROVAL` with 15-min TTL and no deduction -> direct simulated settlement emitting `sim_tx_` IDs with zero `0x` hashes or explorer URLs).
+- Updated `web/src/components/v2-operator-panels.tsx`:
+  - Added strictly in-memory `demoMode` state (no `localStorage`), prominent `Try Interactive Demo (no wallet)` CTA when logged out (and secondary option when in read-only `judge-sandbox`), and high-contrast `SIMULATED DEMO MODE` banner with `Reset Demo` and `Exit Demo` buttons.
+  - Auto-exits demo mode when a real non-`judge-sandbox` wallet connects, isolates all mandate/execute/approval mutations to the local simulator with zero `/api/payments/*` mutation fetches, syncs sidebar `earmark:approvals-updated` badge live and restores real count on exit, adds quick-fill demo recipient buttons (`Valid demo recipient`, `Test unapproved recipient (403)`), displays `SIMULATED` badges instead of explorer links on `sim_tx_` receipts, and notes in Tab 3 (`Connect Agent (MCP)`) that live `/api/mcp` requires a real session token.
+- Updated `HANDOFF-PAYPAL.md`: updated current project state (also noting Phase 1 merged to `main` `d9bfaac`) and appended this dated session entry.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` unit verification on `web/src/lib/demo-firewall-simulator.ts`: `7/7 PASS` covering happy-path USDC direct execute (`0.10 USDC` -> `100000` deducted, `sim_tx_` prefix, no `0x`), idempotent replay (`replayed: true`, single deduction), `403 CURRENCY_MISMATCH`, `403 UNAPPROVED_MERCHANT`, `403 CAP_EXCEEDED`, Step-Up HITL (`202` no-deduct -> `Approve` deducts & emits `sim_tx_` -> double-approve rejected `409` -> `Reject` leaves balance unchanged -> expired approval `410`), and full reset to `10.00 USDC` & `2.50 CCD`.
+- Node 22 delimiter-balance check + pre-JSX `stripTypeScriptTypes` check passed on `web/src/components/v2-operator-panels.tsx`; verified zero `localStorage`/`sessionStorage` API calls.
+- `git diff --stat` confirmed zero edits under `web/src/app/api/`, `web/src/lib/payment-adapters/`, `web/src/lib/concordium-session.ts`, or `database/`.
+- `node_modules` is not installed in this VM, so full `tsc` / `vitest` / `next build` verification runs on Vercel Preview for `feat/v2.1-open-onboarding`.
+- Untouched rollback refs confirmed: `main` (`d9bfaac4d9d339007987aeb81f6203bf6c0d116f`), `backup/v2.1-phase1-baseline` (`d9bfaac4d9d339007987aeb81f6203bf6c0d116f`), `backup/v2.0.1-baseline` (`5cd26a6bd35091f55fc69bf3fe89c23adf2ad52f`), and tag `v2.0.1` (`b71fd27299439e4b8df5463501126e5a20632408`).
+
+### 2026-12-21 — PR 2A UI polish: dedicated `/ai` sidebar route, resolved pending-banner cleanup & checkbox wrap (`feat/v2.1-open-onboarding`)
+
+Request: Apply two targeted UI fixes plus checkbox wrap polish on `feat/v2.1-open-onboarding` off `8525df1e66531e15dc0a3d9df81859b83336db13` without modifying backend routes, `web/src/app/api/**`, `web/src/lib/payment-adapters/**`, `web/src/lib/concordium-session.ts`, `database/`, or any rollback refs (`main`, `backup/v2.1-phase1-baseline`, `backup/v2.0.1-baseline`, tag `v2.0.1`).
+
+Changes (UI presentation layer only):
+- Added `web/src/app/ai/page.tsx`: dedicated `/ai` Server Component route (`title: "Earmark AI"`) rendering `PublicPayPalAiPage`.
+- Updated `web/src/components/public-paypal-pages.tsx`: added `Earmark AI` (`/ai`) to left sidebar `links` (`Firewall`, `Earmark AI`, `Mandates`, `Approvals`, `Activity`) with chat icon, added `section?: "firewall" | "ai"` prop to `PublicPayPalHome`, and exported `PublicPayPalAiPage`. Left legacy-only `navigation.tsx` untouched.
+- Updated `web/src/components/paypal-agent-console.tsx`: added `section?: "firewall" | "ai"` to `PayPalResearchConsole` and `PurchasingConversation`; `/` (`section="firewall"`) now renders only the hero strip (with compact `Open Earmark AI →` link) + `V2OperatorControlCenter` without stacking `PurchasingChat` underneath, while `/ai` (`section="ai"`) renders `PurchasingChat` with its focused `Earmark AI` header and shared wallet/balance/`/judge` session state.
+- Updated `web/src/components/v2-operator-panels.tsx`:
+  - Added reconciliation effect and `clearPendingBannerForApproval(approvalId)` in `handleApprovalDecision` (both simulated and live modes) so stale `PENDING_APPROVAL (202)` Execute banners automatically clear once approved, rejected, or expired (plus on `New key`, `Reset Demo`, `Exit Demo`, or clicking a compact `×` dismiss button), without clearing unrelated settled/error banners.
+  - Polished the `Require Step-Up Human Approval (requireApproval)` + Execute button row flex wrapping (`flex: "1 1 240px"`, `minWidth: 0`, top-aligned checkbox, `whiteSpace: "nowrap"` button) for narrow viewports.
+- Updated `HANDOFF-PAYPAL.md`: appended this entry.
+
+Checks and limitations:
+- Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` checks passed on `web/src/app/ai/page.tsx`, `web/src/components/paypal-agent-console.tsx`, `web/src/components/public-paypal-pages.tsx`, and `web/src/components/v2-operator-panels.tsx`.
+- `git diff --stat` confirmed zero edits under `web/src/app/api/`, `web/src/lib/payment-adapters/`, `web/src/lib/concordium-session.ts`, or `database/`.
+- `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `feat/v2.1-open-onboarding`.
