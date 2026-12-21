@@ -1,6 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import {
+  createDemoFirewallState,
+  DEMO_CCD_RECIPIENT,
+  DEMO_CCD_UNAPPROVED_RECIPIENT,
+  DEMO_USDC_RECIPIENT,
+  DEMO_USDC_UNAPPROVED_RECIPIENT,
+  simulateDemoApprove,
+  simulateDemoExecute,
+  simulateDemoMandateCreateOrRotate,
+  simulateDemoReject,
+  type DemoFirewallState,
+} from "../lib/demo-firewall-simulator";
 
 type RailId =
   | "x402-concordium"
@@ -42,6 +54,7 @@ interface ApprovalItem {
   decidedAt: string | null;
   txHash: string | null;
   createdAt: string;
+  isSimulated?: boolean;
 }
 
 interface McpToolSummary {
@@ -69,6 +82,7 @@ interface ExecuteFeedback {
   rail: string;
   requestId: string;
   idempotentReplay?: boolean;
+  isSimulated?: boolean;
   txHash?: string;
   explorerUrl?: string;
   amountMinor?: string;
@@ -119,6 +133,10 @@ function buildApprovalExplorerUrl(rail: string, txHash: string): string {
   return `https://ccdexplorer.io/testnet/transaction/${txHash}`;
 }
 
+function isSimulatedTxId(txHash?: string | null): boolean {
+  return Boolean(txHash && txHash.startsWith("sim_tx_"));
+}
+
 function approvalBadgeColors(status: ApprovalItem["status"]): {
   bg: string;
   color: string;
@@ -148,6 +166,8 @@ interface MandateItem {
   expiresAt: string;
   approvedMerchants: string[];
   createdAt: string;
+  isSimulated?: boolean;
+  label?: string;
 }
 
 function parseDecimalToMicroUnits(raw: string): bigint | null {
@@ -194,6 +214,14 @@ export function V2OperatorControlCenter({
   const [activeTab, setActiveTab] = useState<"rails" | "approvals" | "mcp">(
     "rails",
   );
+
+  // Isolated in-memory Interactive Demo Mode (never persisted to localStorage)
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoState, setDemoState] = useState<DemoFirewallState>(() =>
+    createDemoFirewallState(),
+  );
+  const [demoSelectedMandateId, setDemoSelectedMandateId] =
+    useState<string>("sim-demo-usdc");
 
   // Tab 1: Multi-Currency Mandates + Rails & Unified Pay
   const [mandates, setMandates] = useState<MandateItem[]>([]);
@@ -247,6 +275,7 @@ export function V2OperatorControlCenter({
 
   const refreshMandates = useCallback(
     async (preferMandateId?: string) => {
+      if (demoMode) return;
       if (!authenticated) {
         setMandates([]);
         setSelectedMandateId(null);
@@ -282,10 +311,11 @@ export function V2OperatorControlCenter({
         setMandatesLoading(false);
       }
     },
-    [authenticated],
+    [authenticated, demoMode],
   );
 
   const refreshApprovals = useCallback(async () => {
+    if (demoMode) return;
     if (!authenticated) {
       setApprovals([]);
       setApprovalsError(null);
@@ -331,7 +361,7 @@ export function V2OperatorControlCenter({
     } finally {
       setApprovalsLoading(false);
     }
-  }, [authenticated]);
+  }, [authenticated, demoMode]);
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.location.origin) {
@@ -407,15 +437,46 @@ export function V2OperatorControlCenter({
     };
   }, []);
 
+  // Auto-exit demo mode if a real (non-judge-sandbox) wallet connects.
   useEffect(() => {
-    void refreshApprovals();
-  }, [refreshApprovals]);
+    if (authenticated && !isJudgeSandbox && demoMode) {
+      setDemoMode(false);
+      setDemoState(createDemoFirewallState());
+      setExecFeedback(null);
+      setAmountError(null);
+      setUsdcFormFeedback(null);
+      setRowFeedback({});
+      setRecipientAddress("");
+    }
+  }, [authenticated, isJudgeSandbox, demoMode]);
 
   useEffect(() => {
-    void refreshMandates();
-  }, [refreshMandates]);
+    if (!demoMode) {
+      void refreshApprovals();
+    }
+  }, [refreshApprovals, demoMode]);
 
-  const pendingCount = approvals.filter((a) => a.status === "PENDING").length;
+  useEffect(() => {
+    if (!demoMode) {
+      void refreshMandates();
+    }
+  }, [refreshMandates, demoMode]);
+
+  const effectiveMandates: MandateItem[] = demoMode
+    ? demoState.mandates
+    : mandates;
+  const effectiveSelectedMandateId = demoMode
+    ? demoSelectedMandateId
+    : selectedMandateId;
+  const effectiveApprovals: ApprovalItem[] = demoMode
+    ? demoState.approvals
+    : approvals;
+  const effectiveAuthenticated = demoMode || authenticated;
+  const mutationsLocked = !demoMode && isJudgeSandbox;
+
+  const pendingCount = effectiveApprovals.filter(
+    (a) => a.status === "PENDING",
+  ).length;
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -424,10 +485,10 @@ export function V2OperatorControlCenter({
         detail: { pendingCount },
       }),
     );
-  }, [pendingCount]);
+  }, [pendingCount, demoMode]);
 
   const selectedMandate =
-    mandates.find((m) => m.id === selectedMandateId) ?? null;
+    effectiveMandates.find((m) => m.id === effectiveSelectedMandateId) ?? null;
   const selectedRailCurrency = currencyForRail(selectedRail);
   const activeAmountInput =
     selectedRail === "evm-erc20-base-sepolia"
@@ -435,14 +496,83 @@ export function V2OperatorControlCenter({
       : amountCcdInput;
   const parsedAmountMicro = parseDecimalToMicroUnits(activeAmountInput);
 
+  function enterDemoMode() {
+    const fresh = createDemoFirewallState();
+    setDemoState(fresh);
+    setDemoMode(true);
+    setDemoSelectedMandateId(fresh.mandates[0]?.id ?? "sim-demo-usdc");
+    setSelectedRail("evm-erc20-base-sepolia");
+    setRecipientAddress(DEMO_USDC_RECIPIENT);
+    setAmountUsdcInput("0.10");
+    setAmountCcdInput("0.05");
+    setAllowMismatch(false);
+    setRequireApproval(false);
+    setExecFeedback(null);
+    setAmountError(null);
+    setUsdcFormOpen(false);
+    setUsdcFormFeedback(null);
+    setRowFeedback({});
+    setIdempotencyKey(generateIntentKey());
+    setActiveTab("rails");
+  }
+
+  function resetDemoMode() {
+    const fresh = createDemoFirewallState();
+    setDemoState(fresh);
+    setDemoSelectedMandateId(fresh.mandates[0]?.id ?? "sim-demo-usdc");
+    setSelectedRail("evm-erc20-base-sepolia");
+    setRecipientAddress(DEMO_USDC_RECIPIENT);
+    setAmountUsdcInput("0.10");
+    setAmountCcdInput("0.05");
+    setAllowMismatch(false);
+    setRequireApproval(false);
+    setExecFeedback(null);
+    setAmountError(null);
+    setUsdcFormOpen(false);
+    setUsdcFormFeedback(null);
+    setRowFeedback({});
+    setIdempotencyKey(generateIntentKey());
+  }
+
+  function exitDemoMode() {
+    setDemoMode(false);
+    setDemoState(createDemoFirewallState());
+    setExecFeedback(null);
+    setAmountError(null);
+    setUsdcFormOpen(false);
+    setUsdcFormFeedback(null);
+    setRowFeedback({});
+    setRecipientAddress("");
+    setIdempotencyKey(generateIntentKey());
+    if (typeof window !== "undefined") {
+      const realPendingCount = authenticated
+        ? approvals.filter((a) => a.status === "PENDING").length
+        : 0;
+      window.dispatchEvent(
+        new CustomEvent("earmark:approvals-updated", {
+          detail: { pendingCount: realPendingCount },
+        }),
+      );
+    }
+  }
+
   function handleMandateSelect(mandate: MandateItem) {
-    setSelectedMandateId(mandate.id);
+    if (demoMode) {
+      setDemoSelectedMandateId(mandate.id);
+    } else {
+      setSelectedMandateId(mandate.id);
+    }
     setIdempotencyKey(generateIntentKey());
     setExecFeedback(null);
     setAmountError(null);
     if (!allowMismatch && currencyForRail(selectedRail) !== mandate.currency) {
       if (mandate.currency === "USDC") {
         setSelectedRail("evm-erc20-base-sepolia");
+        if (demoMode) {
+          setRecipientAddress(
+            mandate.approvedMerchants[0] ?? DEMO_USDC_RECIPIENT,
+          );
+        }
       } else {
         setSelectedRail((current) =>
           current === "direct-transfer-concordium"
@@ -458,19 +588,35 @@ export function V2OperatorControlCenter({
     setIdempotencyKey(generateIntentKey());
     setExecFeedback(null);
     setAmountError(null);
+    const targetCurrency = currencyForRail(nextRail);
     if (!allowMismatch) {
-      const targetCurrency = currencyForRail(nextRail);
-      const matchingMandate = mandates.find(
+      const matchingMandate = effectiveMandates.find(
         (m) => m.currency === targetCurrency,
       );
       if (matchingMandate) {
-        setSelectedMandateId(matchingMandate.id);
+        if (demoMode) {
+          setDemoSelectedMandateId(matchingMandate.id);
+        } else {
+          setSelectedMandateId(matchingMandate.id);
+        }
+      }
+    }
+    if (demoMode) {
+      if (nextRail === "evm-erc20-base-sepolia") {
+        const usdcMandate = demoState.mandates.find(
+          (m) => m.currency === "USDC",
+        );
+        setRecipientAddress(
+          usdcMandate?.approvedMerchants[0] ?? DEMO_USDC_RECIPIENT,
+        );
+      } else if (nextRail === "direct-transfer-concordium") {
+        setRecipientAddress(DEMO_CCD_RECIPIENT);
       }
     }
   }
 
   async function handleCreateUsdcMandate() {
-    if (isJudgeSandbox || !authenticated || usdcFormBusy) return;
+    if (mutationsLocked || !effectiveAuthenticated || usdcFormBusy) return;
     const capMicro = parseDecimalToMicroUnits(usdcCapInput);
     if (!capMicro) {
       setUsdcFormFeedback({
@@ -499,6 +645,37 @@ export function V2OperatorControlCenter({
       .split(/[\s,]+/)
       .map((s) => s.trim())
       .filter(Boolean);
+
+    if (demoMode) {
+      const outcome = simulateDemoMandateCreateOrRotate(demoState, {
+        currency: "USDC",
+        capMinor: capMicro.toString(),
+        perTransactionMinor: perTxMicro.toString(),
+        ttlDays: 30,
+        ...(recipients.length > 0 ? { approvedMerchants: recipients } : {}),
+      });
+      if (!outcome.ok) {
+        setUsdcFormFeedback({
+          tone: "error",
+          text: outcome.detail || outcome.error,
+        });
+        return;
+      }
+      setDemoState(outcome.state);
+      setDemoSelectedMandateId(outcome.mandate.id);
+      if (!allowMismatch) {
+        setSelectedRail("evm-erc20-base-sepolia");
+      }
+      setRecipientAddress(
+        outcome.mandate.approvedMerchants[0] ?? DEMO_USDC_RECIPIENT,
+      );
+      setUsdcFormFeedback({
+        tone: "ok",
+        text: `Simulated USDC mandate ready (${formatAllowanceCompact(outcome.mandate.availableMinor, "USDC")}).`,
+      });
+      setUsdcFormOpen(false);
+      return;
+    }
 
     setUsdcFormBusy(true);
     setUsdcFormFeedback(null);
@@ -550,7 +727,7 @@ export function V2OperatorControlCenter({
   }
 
   async function handleUnifiedExecute() {
-    if (!authenticated) {
+    if (!effectiveAuthenticated) {
       onRequestConnect?.();
       return;
     }
@@ -572,6 +749,48 @@ export function V2OperatorControlCenter({
     }
 
     const reqId = idempotencyKey.trim() || generateIntentKey();
+
+    if (demoMode) {
+      const { state: nextDemoState, result } = simulateDemoExecute(demoState, {
+        rail: selectedRail,
+        requestId: reqId,
+        mandateId: demoSelectedMandateId,
+        ...(selectedRail === "x402-concordium"
+          ? { toolId }
+          : {
+              recipientAddress: recipientAddress.trim(),
+              amountMinor: atomicAmountString,
+              ...(memo.trim() ? { memo: memo.trim() } : {}),
+            }),
+        requireApproval,
+      });
+      setDemoState(nextDemoState);
+      setExecFeedback({
+        kind: result.kind,
+        httpStatus: result.httpStatus,
+        rail: result.rail,
+        requestId: result.requestId,
+        idempotentReplay: result.replayed,
+        isSimulated: true,
+        ...(result.txHash ? { txHash: result.txHash } : {}),
+        ...(result.amountMinor ? { amountMinor: result.amountMinor } : {}),
+        ...(result.asset ? { asset: result.asset } : {}),
+        ...(result.approvalId ? { approvalId: result.approvalId } : {}),
+        ...(result.expiresAt ? { expiresAt: result.expiresAt } : {}),
+        ...(result.error ? { error: result.error } : {}),
+        ...(result.detail ? { detail: result.detail } : {}),
+        ...(result.mandateCurrency
+          ? { mandateCurrency: result.mandateCurrency }
+          : {}),
+        ...(result.railCurrency ? { railCurrency: result.railCurrency } : {}),
+        policyVersion: result.policyVersion,
+      });
+      if (result.kind === "settled" || result.kind === "pending") {
+        setIdempotencyKey(generateIntentKey());
+      }
+      return;
+    }
+
     const mandateField = selectedMandateId
       ? { mandateId: selectedMandateId }
       : {};
@@ -709,7 +928,39 @@ export function V2OperatorControlCenter({
     approvalId: string,
     action: "approve" | "reject",
   ) {
-    if (isJudgeSandbox || rowBusyId) return;
+    if (mutationsLocked || rowBusyId) return;
+
+    if (demoMode) {
+      const outcome =
+        action === "approve"
+          ? simulateDemoApprove(demoState, approvalId)
+          : simulateDemoReject(demoState, approvalId);
+      setDemoState(outcome.state);
+      if (!outcome.ok) {
+        setRowFeedback((prev) => ({
+          ...prev,
+          [approvalId]: {
+            tone: "error",
+            text: outcome.detail || outcome.error,
+          },
+        }));
+      } else {
+        setRowFeedback((prev) => ({
+          ...prev,
+          [approvalId]: {
+            tone: "ok",
+            text:
+              action === "approve"
+                ? outcome.txHash
+                  ? `Simulated execution (${outcome.txHash})`
+                  : "Approved in simulated demo."
+                : "Rejected — zero simulated allowance deducted.",
+          },
+        }));
+      }
+      return;
+    }
+
     setRowBusyId(approvalId);
     try {
       const res = await fetch(
@@ -884,10 +1135,154 @@ export function V2OperatorControlCenter({
               padding: "3px 10px",
             }}
           >
-            neon-policy-v1
+            {demoMode ? "sim-policy-v1" : "neon-policy-v1"}
           </span>
         </div>
       </div>
+
+      {demoMode ? (
+        <div
+          role="status"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "8px 12px",
+            padding: "10px 14px",
+            marginBottom: "14px",
+            borderRadius: "12px",
+            background: "#fff4db",
+            border: "1px solid #e0b45c",
+            color: "#3b2705",
+            fontSize: "12px",
+            lineHeight: 1.4,
+          }}
+        >
+          <span>
+            <strong style={{ fontFamily: "var(--font-mono)" }}>
+              SIMULATED DEMO MODE
+            </strong>{" "}
+            — local browser memory only, no wallet, no Neon writes, no real
+            funds or on-chain tx.
+          </span>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+            <button
+              type="button"
+              onClick={resetDemoMode}
+              style={{
+                background: "#fff",
+                color: "#11161c",
+                border: "1px solid #d5b473",
+                borderRadius: "8px",
+                padding: "4px 10px",
+                fontSize: "11.5px",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Reset Demo
+            </button>
+            <button
+              type="button"
+              onClick={exitDemoMode}
+              style={{
+                background: "#11161c",
+                color: "#fff",
+                border: "1px solid #11161c",
+                borderRadius: "8px",
+                padding: "4px 10px",
+                fontSize: "11.5px",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Exit Demo
+            </button>
+          </div>
+        </div>
+      ) : !authenticated ? (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "10px 14px",
+            padding: "12px 14px",
+            marginBottom: "14px",
+            borderRadius: "14px",
+            background: "#f3f4f1",
+            border: "1px solid #d5d8d0",
+          }}
+        >
+          <div style={{ display: "grid", gap: "2px" }}>
+            <strong style={{ fontSize: "12.5px", color: "#11161c" }}>
+              No wallet connected? Test the firewall right now.
+            </strong>
+            <span style={{ fontSize: "12px", color: "#5b6470" }}>
+              Try currency-isolated USDC &amp; CCD mandates, 403 blocks, and
+              Step-Up Approve/Reject in local browser memory.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={enterDemoMode}
+            style={{
+              background: "#0d131a",
+              color: "#fff",
+              border: "1px solid #0d131a",
+              borderRadius: "10px",
+              padding: "7px 13px",
+              fontSize: "12px",
+              fontWeight: 600,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            Try Interactive Demo (no wallet)
+          </button>
+        </div>
+      ) : isJudgeSandbox ? (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: "8px 12px",
+            padding: "9px 12px",
+            marginBottom: "14px",
+            borderRadius: "12px",
+            background: "#f9f9f7",
+            border: "1px solid #e4e6e0",
+            fontSize: "12px",
+            color: "#5b6470",
+          }}
+        >
+          <span>
+            Want to test USDC mandates &amp; Step-Up Approve/Reject without
+            Judge Sandbox read-only locks or spending Testnet CCD?
+          </span>
+          <button
+            type="button"
+            onClick={enterDemoMode}
+            style={{
+              background: "#fff",
+              color: "#11161c",
+              border: "1px solid #d5d8d0",
+              borderRadius: "8px",
+              padding: "4px 10px",
+              fontSize: "11.5px",
+              fontWeight: 600,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            Try Interactive Demo (no wallet)
+          </button>
+        </div>
+      ) : null}
 
       <div
         role="tablist"
@@ -1038,11 +1433,13 @@ export function V2OperatorControlCenter({
               <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
                 <button
                   type="button"
-                  disabled={isJudgeSandbox || !authenticated}
+                  disabled={mutationsLocked || !effectiveAuthenticated}
                   title={
-                    isJudgeSandbox
+                    mutationsLocked
                       ? "Read-only Judge Sandbox"
-                      : "Create or rotate a Base Sepolia USDC spending mandate"
+                      : demoMode
+                        ? "Create or rotate a simulated USDC spending mandate in browser memory"
+                        : "Create or rotate a Base Sepolia USDC spending mandate"
                   }
                   onClick={() => {
                     setUsdcFormOpen((open) => !open);
@@ -1057,17 +1454,18 @@ export function V2OperatorControlCenter({
                     fontSize: "11.5px",
                     fontWeight: 500,
                     cursor:
-                      isJudgeSandbox || !authenticated
+                      mutationsLocked || !effectiveAuthenticated
                         ? "not-allowed"
                         : "pointer",
-                    opacity: isJudgeSandbox || !authenticated ? 0.55 : 1,
+                    opacity:
+                      mutationsLocked || !effectiveAuthenticated ? 0.55 : 1,
                   }}
                 >
                   {usdcFormOpen
                     ? "Close USDC Form"
                     : "+ Create / Rotate USDC Mandate"}
                 </button>
-                {isJudgeSandbox && (
+                {mutationsLocked && (
                   <span style={{ fontSize: "11px", color: "#7a4e0c" }}>
                     Read-only Judge Sandbox
                   </span>
@@ -1075,23 +1473,23 @@ export function V2OperatorControlCenter({
               </div>
             </div>
 
-            {!authenticated ? (
+            {!effectiveAuthenticated ? (
               <span style={{ fontSize: "12px", color: "#5b6470" }}>
-                Connect Concordium Wallet or open <code>/judge</code> to load
-                active mandates.
+                Connect Concordium Wallet, open <code>/judge</code>, or start{" "}
+                <strong>Interactive Demo Mode</strong> above to load mandates.
               </span>
-            ) : mandatesLoading && mandates.length === 0 ? (
+            ) : !demoMode && mandatesLoading && effectiveMandates.length === 0 ? (
               <span style={{ fontSize: "12px", color: "#5b6470" }}>
                 Loading active mandates…
               </span>
-            ) : mandates.length === 0 ? (
+            ) : effectiveMandates.length === 0 ? (
               <span style={{ fontSize: "12px", color: "#5b6470" }}>
                 No active mandates found for this session.
               </span>
             ) : (
               <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                {mandates.map((m) => {
-                  const active = m.id === selectedMandateId;
+                {effectiveMandates.map((m) => {
+                  const active = m.id === effectiveSelectedMandateId;
                   return (
                     <button
                       key={m.id}
@@ -1113,6 +1511,21 @@ export function V2OperatorControlCenter({
                         cursor: "pointer",
                       }}
                     >
+                      {m.isSimulated && (
+                        <span
+                          style={{
+                            fontFamily: "var(--font-mono)",
+                            fontSize: "9.5px",
+                            fontWeight: 700,
+                            padding: "1px 5px",
+                            borderRadius: "999px",
+                            background: active ? "#f5c469" : "#fff4db",
+                            color: "#3b2705",
+                          }}
+                        >
+                          {m.label ?? "SIM-DEMO"}
+                        </span>
+                      )}
                       <span
                         style={{
                           fontFamily: "var(--font-mono)",
@@ -1136,7 +1549,7 @@ export function V2OperatorControlCenter({
               </div>
             )}
 
-            {usdcFormOpen && authenticated && !isJudgeSandbox && (
+            {usdcFormOpen && effectiveAuthenticated && !mutationsLocked && (
               <div
                 style={{
                   padding: "12px",
@@ -1601,8 +2014,8 @@ export function V2OperatorControlCenter({
                       onChange={(e) => setRecipientAddress(e.target.value)}
                       placeholder={
                         selectedRail === "evm-erc20-base-sepolia"
-                          ? "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
-                          : "4N88F7PSsYCgw1NNUKFz1AVthSVeSgbrpfJQu9zhJkYC9wdMqU"
+                          ? DEMO_USDC_RECIPIENT
+                          : DEMO_CCD_RECIPIENT
                       }
                       style={{
                         background: "#fff",
@@ -1614,6 +2027,65 @@ export function V2OperatorControlCenter({
                         color: "#11161c",
                       }}
                     />
+                    {demoMode && (
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: "6px",
+                          marginTop: "2px",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const validAddr =
+                              selectedRail === "evm-erc20-base-sepolia"
+                                ? (demoState.mandates.find(
+                                    (m) => m.currency === "USDC",
+                                  )?.approvedMerchants[0] ?? DEMO_USDC_RECIPIENT)
+                                : DEMO_CCD_RECIPIENT;
+                            setRecipientAddress(validAddr);
+                            setExecFeedback(null);
+                          }}
+                          style={{
+                            background: "#ddf3ea",
+                            color: "#0b6b4f",
+                            border: "1px solid #a8dfc8",
+                            borderRadius: "6px",
+                            padding: "2px 7px",
+                            fontSize: "10.5px",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Valid demo recipient
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecipientAddress(
+                              selectedRail === "evm-erc20-base-sepolia"
+                                ? DEMO_USDC_UNAPPROVED_RECIPIENT
+                                : DEMO_CCD_UNAPPROVED_RECIPIENT,
+                            );
+                            setExecFeedback(null);
+                          }}
+                          style={{
+                            background: "#ffebe9",
+                            color: "#b3261e",
+                            border: "1px solid #f5b5b0",
+                            borderRadius: "6px",
+                            padding: "2px 7px",
+                            fontSize: "10.5px",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Test unapproved recipient (403)
+                        </button>
+                      </div>
+                    )}
                   </label>
                   <label
                     style={{
@@ -1763,9 +2235,11 @@ export function V2OperatorControlCenter({
               >
                 {execBusy
                   ? "Evaluating Firewall…"
-                  : authenticated
-                    ? "Execute via Policy Firewall"
-                    : "Connect Wallet to Execute"}
+                  : demoMode
+                    ? "Simulate via Policy Firewall"
+                    : authenticated
+                      ? "Execute via Policy Firewall"
+                      : "Connect Wallet to Execute"}
               </button>
             </div>
 
@@ -1799,12 +2273,43 @@ export function V2OperatorControlCenter({
               >
                 {execFeedback.kind === "settled" && (
                   <div style={{ display: "grid", gap: "4px" }}>
-                    <strong>
-                      {execFeedback.idempotentReplay
-                        ? "IDEMPOTENT REPLAY (200)"
-                        : "SETTLED ON-CHAIN (200)"}{" "}
-                      · {execFeedback.rail}
-                    </strong>
+                    <div
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "6px",
+                      }}
+                    >
+                      {(execFeedback.isSimulated ||
+                        isSimulatedTxId(execFeedback.txHash)) && (
+                        <span
+                          style={{
+                            fontFamily: "var(--font-mono)",
+                            fontSize: "10px",
+                            fontWeight: 700,
+                            padding: "1px 6px",
+                            borderRadius: "999px",
+                            background: "#fff4db",
+                            color: "#3b2705",
+                            border: "1px solid #e0b45c",
+                          }}
+                        >
+                          SIMULATED
+                        </span>
+                      )}
+                      <strong>
+                        {execFeedback.isSimulated ||
+                        isSimulatedTxId(execFeedback.txHash)
+                          ? execFeedback.idempotentReplay
+                            ? "SIMULATED IDEMPOTENT REPLAY (200)"
+                            : "SIMULATED SETTLEMENT (200 — NO ON-CHAIN TX)"
+                          : execFeedback.idempotentReplay
+                            ? "IDEMPOTENT REPLAY (200)"
+                            : "SETTLED ON-CHAIN (200)"}{" "}
+                        · {execFeedback.rail}
+                      </strong>
+                    </div>
                     <span>
                       {execFeedback.amountMinor && execFeedback.asset
                         ? formatMinorWithAsset(
@@ -1814,22 +2319,36 @@ export function V2OperatorControlCenter({
                         : ""}{" "}
                       {execFeedback.txHash && (
                         <>
-                          · Tx{" "}
-                          {execFeedback.explorerUrl ? (
-                            <a
-                              href={execFeedback.explorerUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              style={{
-                                color: "inherit",
-                                fontFamily: "var(--font-mono)",
-                                textDecoration: "underline",
-                              }}
-                            >
-                              {shortValue(execFeedback.txHash, 10, 8)} ↗
-                            </a>
+                          ·{" "}
+                          {execFeedback.isSimulated ||
+                          isSimulatedTxId(execFeedback.txHash) ? (
+                            <>
+                              Sim ID{" "}
+                              <code style={{ fontFamily: "var(--font-mono)" }}>
+                                {execFeedback.txHash}
+                              </code>
+                            </>
+                          ) : execFeedback.explorerUrl ? (
+                            <>
+                              Tx{" "}
+                              <a
+                                href={execFeedback.explorerUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                  color: "inherit",
+                                  fontFamily: "var(--font-mono)",
+                                  textDecoration: "underline",
+                                }}
+                              >
+                                {shortValue(execFeedback.txHash, 10, 8)} ↗
+                              </a>
+                            </>
                           ) : (
-                            <code>{shortValue(execFeedback.txHash, 10, 8)}</code>
+                            <>
+                              Tx{" "}
+                              <code>{shortValue(execFeedback.txHash, 10, 8)}</code>
+                            </>
                           )}
                         </>
                       )}
@@ -1839,9 +2358,34 @@ export function V2OperatorControlCenter({
 
                 {execFeedback.kind === "pending" && (
                   <div style={{ display: "grid", gap: "4px" }}>
-                    <strong>
-                      PENDING_APPROVAL (202) · EU AI Act Art. 14 Step-Up Queued
-                    </strong>
+                    <div
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "6px",
+                      }}
+                    >
+                      {execFeedback.isSimulated && (
+                        <span
+                          style={{
+                            fontFamily: "var(--font-mono)",
+                            fontSize: "10px",
+                            fontWeight: 700,
+                            padding: "1px 6px",
+                            borderRadius: "999px",
+                            background: "#fff4db",
+                            color: "#3b2705",
+                            border: "1px solid #e0b45c",
+                          }}
+                        >
+                          SIMULATED
+                        </span>
+                      )}
+                      <strong>
+                        PENDING_APPROVAL (202) · EU AI Act Art. 14 Step-Up Queued
+                      </strong>
+                    </div>
                     <span>
                       Approval ID:{" "}
                       <code style={{ fontFamily: "var(--font-mono)" }}>
@@ -1875,8 +2419,10 @@ export function V2OperatorControlCenter({
                 {execFeedback.kind === "blocked" && (
                   <div style={{ display: "grid", gap: "3px" }}>
                     <strong>
-                      BLOCKED PRE-SIGN ({execFeedback.httpStatus}) ·{" "}
-                      {execFeedback.error}
+                      {execFeedback.isSimulated
+                        ? `SIMULATED BLOCK PRE-SIGN (${execFeedback.httpStatus})`
+                        : `BLOCKED PRE-SIGN (${execFeedback.httpStatus})`}{" "}
+                      · {execFeedback.error}
                     </strong>
                     {execFeedback.detail && <span>{execFeedback.detail}</span>}
                     {execFeedback.mandateCurrency &&
@@ -1907,32 +2453,36 @@ export function V2OperatorControlCenter({
             }}
           >
             <span style={{ fontSize: "12.5px", color: "#5b6470" }}>
-              EU AI Act Article 14 human oversight queue (15-min default TTL).
+              {demoMode
+                ? "Simulated EU AI Act Article 14 human oversight queue (local browser memory only)."
+                : "EU AI Act Article 14 human oversight queue (15-min default TTL)."}
             </span>
-            <button
-              type="button"
-              disabled={approvalsLoading || !authenticated}
-              onClick={() => void refreshApprovals()}
-              style={{
-                background: "#f3f4f1",
-                color: "#11161c",
-                border: "1px solid #d5d8d0",
-                borderRadius: "8px",
-                padding: "5px 10px",
-                fontSize: "12px",
-                fontWeight: 500,
-                cursor:
-                  approvalsLoading || !authenticated
-                    ? "not-allowed"
-                    : "pointer",
-                opacity: approvalsLoading || !authenticated ? 0.55 : 1,
-              }}
-            >
-              {approvalsLoading ? "Refreshing…" : "Refresh"}
-            </button>
+            {!demoMode && (
+              <button
+                type="button"
+                disabled={approvalsLoading || !authenticated}
+                onClick={() => void refreshApprovals()}
+                style={{
+                  background: "#f3f4f1",
+                  color: "#11161c",
+                  border: "1px solid #d5d8d0",
+                  borderRadius: "8px",
+                  padding: "5px 10px",
+                  fontSize: "12px",
+                  fontWeight: 500,
+                  cursor:
+                    approvalsLoading || !authenticated
+                      ? "not-allowed"
+                      : "pointer",
+                  opacity: approvalsLoading || !authenticated ? 0.55 : 1,
+                }}
+              >
+                {approvalsLoading ? "Refreshing…" : "Refresh"}
+              </button>
+            )}
           </div>
 
-          {isJudgeSandbox && (
+          {mutationsLocked && (
             <div
               style={{
                 padding: "8px 12px",
@@ -1949,26 +2499,29 @@ export function V2OperatorControlCenter({
             </div>
           )}
 
-          {!authenticated ? (
+          {!effectiveAuthenticated ? (
             <p style={{ margin: 0, fontSize: "12.5px", color: "#5b6470" }}>
-              Connect your Concordium Wallet or open <code>/judge</code> to view
-              scoped step-up approvals.
+              Connect your Concordium Wallet, open <code>/judge</code>, or start{" "}
+              <strong>Interactive Demo Mode</strong> above to test step-up
+              approvals.
             </p>
-          ) : approvalsError ? (
+          ) : !demoMode && approvalsError ? (
             <p style={{ margin: 0, fontSize: "12.5px", color: "#b3261e" }}>
               {approvalsError}
             </p>
-          ) : approvals.length === 0 ? (
+          ) : effectiveApprovals.length === 0 ? (
             <p style={{ margin: 0, fontSize: "12.5px", color: "#5b6470" }}>
               No step-up approval requests yet. Enable{" "}
               <code>requireApproval</code> in Tab 1 to queue one.
             </p>
           ) : (
             <div style={{ display: "grid", gap: "8px" }}>
-              {approvals.map((item) => {
+              {effectiveApprovals.map((item) => {
                 const badge = approvalBadgeColors(item.status);
                 const busy = rowBusyId === item.id;
                 const fb = rowFeedback[item.id];
+                const isSimRow =
+                  Boolean(item.isSimulated) || isSimulatedTxId(item.txHash);
                 return (
                   <div
                     key={item.id}
@@ -1998,6 +2551,22 @@ export function V2OperatorControlCenter({
                           flexWrap: "wrap",
                         }}
                       >
+                        {isSimRow && (
+                          <span
+                            style={{
+                              fontFamily: "var(--font-mono)",
+                              fontSize: "10px",
+                              fontWeight: 700,
+                              padding: "2px 6px",
+                              borderRadius: "999px",
+                              background: "#fff4db",
+                              color: "#3b2705",
+                              border: "1px solid #e0b45c",
+                            }}
+                          >
+                            SIMULATED
+                          </span>
+                        )}
                         <span
                           style={{
                             fontFamily: "var(--font-mono)",
@@ -2055,19 +2624,32 @@ export function V2OperatorControlCenter({
                       <span title={item.requestId}>
                         Req: {shortValue(item.requestId, 12, 6)}
                       </span>
-                      {item.txHash && (
-                        <a
-                          href={buildApprovalExplorerUrl(
-                            item.rail,
-                            item.txHash,
-                          )}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{ color: "#0b6b4f", textDecoration: "underline" }}
-                        >
-                          Tx {shortValue(item.txHash, 8, 6)} ↗
-                        </a>
-                      )}
+                      {item.txHash &&
+                        (isSimRow ? (
+                          <span
+                            style={{
+                              color: "#0b6b4f",
+                              fontWeight: 600,
+                            }}
+                          >
+                            SIMULATED · <code>{item.txHash}</code>
+                          </span>
+                        ) : (
+                          <a
+                            href={buildApprovalExplorerUrl(
+                              item.rail,
+                              item.txHash,
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              color: "#0b6b4f",
+                              textDecoration: "underline",
+                            }}
+                          >
+                            Tx {shortValue(item.txHash, 8, 6)} ↗
+                          </a>
+                        ))}
                     </div>
 
                     {item.status === "PENDING" && (
@@ -2082,11 +2664,13 @@ export function V2OperatorControlCenter({
                       >
                         <button
                           type="button"
-                          disabled={isJudgeSandbox || busy}
+                          disabled={mutationsLocked || busy}
                           title={
-                            isJudgeSandbox
+                            mutationsLocked
                               ? "Read-only Judge Sandbox"
-                              : "Approve and execute this payment on-chain"
+                              : demoMode
+                                ? "Simulate approval and local allowance deduction (no real funds)"
+                                : "Approve and execute this payment on-chain"
                           }
                           onClick={() =>
                             void handleApprovalDecision(item.id, "approve")
@@ -2100,19 +2684,19 @@ export function V2OperatorControlCenter({
                             fontSize: "12px",
                             fontWeight: 500,
                             cursor:
-                              isJudgeSandbox || busy
+                              mutationsLocked || busy
                                 ? "not-allowed"
                                 : "pointer",
-                            opacity: isJudgeSandbox || busy ? 0.5 : 1,
+                            opacity: mutationsLocked || busy ? 0.5 : 1,
                           }}
                         >
                           {busy ? "Working…" : "Approve & Execute"}
                         </button>
                         <button
                           type="button"
-                          disabled={isJudgeSandbox || busy}
+                          disabled={mutationsLocked || busy}
                           title={
-                            isJudgeSandbox
+                            mutationsLocked
                               ? "Read-only Judge Sandbox"
                               : "Reject this payment without moving funds"
                           }
@@ -2128,15 +2712,15 @@ export function V2OperatorControlCenter({
                             fontSize: "12px",
                             fontWeight: 500,
                             cursor:
-                              isJudgeSandbox || busy
+                              mutationsLocked || busy
                                 ? "not-allowed"
                                 : "pointer",
-                            opacity: isJudgeSandbox || busy ? 0.5 : 1,
+                            opacity: mutationsLocked || busy ? 0.5 : 1,
                           }}
                         >
                           Reject
                         </button>
-                        {isJudgeSandbox && (
+                        {mutationsLocked && (
                           <span style={{ fontSize: "11.5px", color: "#7a4e0c" }}>
                             Read-only Judge Sandbox
                           </span>
@@ -2165,6 +2749,23 @@ export function V2OperatorControlCenter({
       {/* TAB 3: CONNECT EXTERNAL AGENT (MCP) */}
       {activeTab === "mcp" && (
         <div style={{ display: "grid", gap: "12px" }}>
+          {demoMode && (
+            <div
+              role="status"
+              style={{
+                padding: "9px 12px",
+                borderRadius: "10px",
+                border: "1px solid #e0b45c",
+                background: "#fff4db",
+                color: "#3b2705",
+                fontSize: "12px",
+              }}
+            >
+              <strong>Interactive Demo Mode is browser-local:</strong> Live MCP
+              endpoints (<code>/api/mcp</code>) require a real authenticated
+              session token. No simulated Bearer token is generated.
+            </div>
+          )}
           {mcpLoading ? (
             <p style={{ margin: 0, fontSize: "12.5px", color: "#5b6470" }}>
               Loading MCP server manifest…
