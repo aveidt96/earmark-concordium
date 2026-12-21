@@ -17,7 +17,15 @@ interface RailCapability {
   supportsMemo: boolean;
   supportsToolCatalog: boolean;
   requiresAllowlist: boolean;
+  configured?: boolean;
+  agentAddress?: string | null;
+  agentExplorerUrl?: string | null;
 }
+
+const V201_PROOF_TX_HASH =
+  "0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad";
+const V201_PROOF_TX_URL = `https://sepolia.basescan.org/tx/${V201_PROOF_TX_HASH}`;
+const V201_PROOF_TX_LABEL = "0xe43a...3d6ad";
 
 interface ApprovalItem {
   id: string;
@@ -144,11 +152,21 @@ interface MandateItem {
 
 function parseDecimalToMicroUnits(raw: string): bigint | null {
   const trimmed = raw.trim();
-  if (!/^\d+(?:\.\d{1,6})?$/.test(trimmed)) return null;
-  const [wholeStr = "0", fracStr = ""] = trimmed.split(".");
-  const micro =
-    BigInt(wholeStr) * 1_000_000n + BigInt(fracStr.padEnd(6, "0"));
+  if (!trimmed) return null;
+  if (!/^(?:\d+(?:\.\d{1,6})?|\.\d{1,6})$/.test(trimmed)) return null;
+  const [wholePart = "", fracPart = ""] = trimmed.split(".");
+  const whole = wholePart ? BigInt(wholePart) : 0n;
+  const frac = BigInt(fracPart.padEnd(6, "0"));
+  const micro = whole * 1_000_000n + frac;
   return micro > 0n ? micro : null;
+}
+
+function formatMicroGrouped(micro: bigint): string {
+  return micro.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function currencyForRail(rail: RailId): "CCD" | "USDC" {
+  return rail === "evm-erc20-base-sepolia" ? "USDC" : "CCD";
 }
 
 function formatAllowanceCompact(amountMinor: string, currency: string): string {
@@ -183,6 +201,7 @@ export function V2OperatorControlCenter({
   const [selectedMandateId, setSelectedMandateId] = useState<string | null>(
     null,
   );
+  const [allowMismatch, setAllowMismatch] = useState(false);
   const [usdcFormOpen, setUsdcFormOpen] = useState(false);
   const [usdcCapInput, setUsdcCapInput] = useState("50");
   const [usdcPerTxInput, setUsdcPerTxInput] = useState("10");
@@ -198,8 +217,9 @@ export function V2OperatorControlCenter({
   const [selectedRail, setSelectedRail] = useState<RailId>("x402-concordium");
   const [toolId, setToolId] = useState<string>("market-pulse");
   const [recipientAddress, setRecipientAddress] = useState("");
-  const [amountMicroCcd, setAmountMicroCcd] = useState("10000");
-  const [amountMicroUsdc, setAmountMicroUsdc] = useState("1000000");
+  const [amountCcdInput, setAmountCcdInput] = useState("0.01");
+  const [amountUsdcInput, setAmountUsdcInput] = useState("0.10");
+  const [amountError, setAmountError] = useState<string | null>(null);
   const [memo, setMemo] = useState("");
   const [requireApproval, setRequireApproval] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
@@ -269,6 +289,13 @@ export function V2OperatorControlCenter({
     if (!authenticated) {
       setApprovals([]);
       setApprovalsError(null);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("earmark:approvals-updated", {
+            detail: { pendingCount: 0 },
+          }),
+        );
+      }
       return;
     }
     setApprovalsLoading(true);
@@ -287,7 +314,18 @@ export function V2OperatorControlCenter({
         setApprovalsError(body?.error || "Unable to load approval queue.");
         return;
       }
-      setApprovals(Array.isArray(body.approvals) ? body.approvals : []);
+      const nextApprovals = Array.isArray(body.approvals) ? body.approvals : [];
+      setApprovals(nextApprovals);
+      if (typeof window !== "undefined") {
+        const nextPendingCount = nextApprovals.filter(
+          (a) => a.status === "PENDING",
+        ).length;
+        window.dispatchEvent(
+          new CustomEvent("earmark:approvals-updated", {
+            detail: { pendingCount: nextPendingCount },
+          }),
+        );
+      }
     } catch {
       setApprovalsError("Network error while loading approvals.");
     } finally {
@@ -299,6 +337,41 @@ export function V2OperatorControlCenter({
     if (typeof window !== "undefined" && window.location.origin) {
       setOrigin(window.location.origin);
     }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const scrollToControlCenter = () => {
+      document
+        .getElementById("firewall-control-center")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    const syncFromHash = () => {
+      if (window.location.hash === "#approvals") {
+        setActiveTab("approvals");
+        scrollToControlCenter();
+      }
+    };
+    const handleOpenTab = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ tab?: "rails" | "approvals" | "mcp" }>
+      ).detail;
+      if (
+        detail?.tab === "rails" ||
+        detail?.tab === "approvals" ||
+        detail?.tab === "mcp"
+      ) {
+        setActiveTab(detail.tab);
+        scrollToControlCenter();
+      }
+    };
+    syncFromHash();
+    window.addEventListener("hashchange", syncFromHash);
+    window.addEventListener("earmark:open-firewall-tab", handleOpenTab);
+    return () => {
+      window.removeEventListener("hashchange", syncFromHash);
+      window.removeEventListener("earmark:open-firewall-tab", handleOpenTab);
+    };
   }, []);
 
   useEffect(() => {
@@ -343,15 +416,57 @@ export function V2OperatorControlCenter({
   }, [refreshMandates]);
 
   const pendingCount = approvals.filter((a) => a.status === "PENDING").length;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(
+      new CustomEvent("earmark:approvals-updated", {
+        detail: { pendingCount },
+      }),
+    );
+  }, [pendingCount]);
+
   const selectedMandate =
     mandates.find((m) => m.id === selectedMandateId) ?? null;
-  const selectedRailCurrency =
-    selectedRail === "evm-erc20-base-sepolia" ? "USDC" : "CCD";
+  const selectedRailCurrency = currencyForRail(selectedRail);
+  const activeAmountInput =
+    selectedRail === "evm-erc20-base-sepolia"
+      ? amountUsdcInput
+      : amountCcdInput;
+  const parsedAmountMicro = parseDecimalToMicroUnits(activeAmountInput);
+
+  function handleMandateSelect(mandate: MandateItem) {
+    setSelectedMandateId(mandate.id);
+    setIdempotencyKey(generateIntentKey());
+    setExecFeedback(null);
+    setAmountError(null);
+    if (!allowMismatch && currencyForRail(selectedRail) !== mandate.currency) {
+      if (mandate.currency === "USDC") {
+        setSelectedRail("evm-erc20-base-sepolia");
+      } else {
+        setSelectedRail((current) =>
+          current === "direct-transfer-concordium"
+            ? "direct-transfer-concordium"
+            : "x402-concordium",
+        );
+      }
+    }
+  }
 
   function handleRailChange(nextRail: RailId) {
     setSelectedRail(nextRail);
     setIdempotencyKey(generateIntentKey());
     setExecFeedback(null);
+    setAmountError(null);
+    if (!allowMismatch) {
+      const targetCurrency = currencyForRail(nextRail);
+      const matchingMandate = mandates.find(
+        (m) => m.currency === targetCurrency,
+      );
+      if (matchingMandate) {
+        setSelectedMandateId(matchingMandate.id);
+      }
+    }
   }
 
   async function handleCreateUsdcMandate() {
@@ -420,6 +535,9 @@ export function V2OperatorControlCenter({
         text: `Active USDC mandate ready (${formatAllowanceCompact(body.mandate.availableMinor, "USDC")}).`,
       });
       await refreshMandates(body.mandate.id);
+      if (!allowMismatch) {
+        setSelectedRail("evm-erc20-base-sepolia");
+      }
       setUsdcFormOpen(false);
     } catch {
       setUsdcFormFeedback({
@@ -438,6 +556,21 @@ export function V2OperatorControlCenter({
     }
     if (execBusy) return;
 
+    let atomicAmountString = "";
+    if (selectedRail !== "x402-concordium") {
+      const parsed = parseDecimalToMicroUnits(activeAmountInput);
+      if (!parsed) {
+        setAmountError(
+          `Enter a valid positive ${selectedRailCurrency} amount (up to 6 decimals, e.g. ${selectedRailCurrency === "USDC" ? "0.10" : "0.01"}).`,
+        );
+        return;
+      }
+      setAmountError(null);
+      atomicAmountString = parsed.toString();
+    } else {
+      setAmountError(null);
+    }
+
     const reqId = idempotencyKey.trim() || generateIntentKey();
     const mandateField = selectedMandateId
       ? { mandateId: selectedMandateId }
@@ -455,7 +588,7 @@ export function V2OperatorControlCenter({
           ? {
               rail: "direct-transfer-concordium",
               recipientAddress: recipientAddress.trim(),
-              amountMicroCcd: amountMicroCcd.trim(),
+              amountMicroCcd: atomicAmountString,
               requestId: reqId,
               ...mandateField,
               ...(memo.trim() ? { memo: memo.trim() } : {}),
@@ -464,7 +597,7 @@ export function V2OperatorControlCenter({
           : {
               rail: "evm-erc20-base-sepolia",
               recipientAddress: recipientAddress.trim(),
-              amountMicroUsdc: amountMicroUsdc.trim(),
+              amountMicroUsdc: atomicAmountString,
               requestId: reqId,
               ...mandateField,
               ...(memo.trim() ? { memo: memo.trim() } : {}),
@@ -668,9 +801,10 @@ export function V2OperatorControlCenter({
 
   return (
     <section
+      id="firewall-control-center"
       aria-label="v2 Firewall and Operator Control Center"
       style={{
-        marginTop: "16px",
+        marginTop: 0,
         background: "#fff",
         border: "1px solid #e4e6e0",
         borderRadius: "20px",
@@ -712,19 +846,47 @@ export function V2OperatorControlCenter({
             external MCP agent onboarding.
           </p>
         </div>
-        <span
+        <div
           style={{
-            fontFamily: "var(--font-mono)",
-            fontSize: "11px",
-            color: "#5b6470",
-            background: "#f3f4f1",
-            border: "1px solid #e4e6e0",
-            borderRadius: "999px",
-            padding: "3px 10px",
+            display: "inline-flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "6px",
           }}
         >
-          neon-policy-v1
-        </span>
+          <a
+            href={V201_PROOF_TX_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Verified v2.0.1 live Base Sepolia USDC settlement on BaseScan"
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: "11px",
+              fontWeight: 500,
+              color: "#0b6b4f",
+              background: "#ddf3ea",
+              border: "1px solid #a8dfc8",
+              borderRadius: "999px",
+              padding: "3px 10px",
+              textDecoration: "none",
+            }}
+          >
+            v2.0.1 Proof {V201_PROOF_TX_LABEL} ↗
+          </a>
+          <span
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: "11px",
+              color: "#5b6470",
+              background: "#f3f4f1",
+              border: "1px solid #e4e6e0",
+              borderRadius: "999px",
+              padding: "3px 10px",
+            }}
+          >
+            neon-policy-v1
+          </span>
+        </div>
       </div>
 
       <div
@@ -855,6 +1017,23 @@ export function V2OperatorControlCenter({
                       : `${selectedMandate.currency} Mandate ≠ ${selectedRailCurrency} Rail (403 CURRENCY_MISMATCH)`}
                   </span>
                 )}
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    fontSize: "11px",
+                    color: "#5b6470",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={allowMismatch}
+                    onChange={(e) => setAllowMismatch(e.target.checked)}
+                  />
+                  <span>Allow mismatch (test 403 block)</span>
+                </label>
               </div>
               <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
                 <button
@@ -917,11 +1096,7 @@ export function V2OperatorControlCenter({
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => {
-                        setSelectedMandateId(m.id);
-                        setIdempotencyKey(generateIntentKey());
-                        setExecFeedback(null);
-                      }}
+                      onClick={() => handleMandateSelect(m)}
                       style={{
                         display: "inline-flex",
                         alignItems: "center",
@@ -1131,10 +1306,18 @@ export function V2OperatorControlCenter({
               rails.map((rail) => {
                 const isSelected = selectedRail === rail.id;
                 return (
-                  <button
+                  <div
                     key={rail.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
                     onClick={() => handleRailChange(rail.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        handleRailChange(rail.id);
+                      }
+                    }}
                     style={{
                       textAlign: "left",
                       padding: "12px",
@@ -1184,6 +1367,37 @@ export function V2OperatorControlCenter({
                     >
                       {rail.id} · {shortValue(rail.network, 14, 6)}
                     </code>
+                    {rail.agentAddress && (
+                      <div
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: "6px",
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "10.5px",
+                          color: "#5b6470",
+                        }}
+                      >
+                        <span title={rail.agentAddress}>
+                          Agent: {shortValue(rail.agentAddress, 6, 4)}
+                        </span>
+                        {rail.agentExplorerUrl && (
+                          <a
+                            href={rail.agentExplorerUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(event) => event.stopPropagation()}
+                            style={{
+                              color: "#0b6b4f",
+                              textDecoration: "underline",
+                            }}
+                          >
+                            BaseScan ↗
+                          </a>
+                        )}
+                      </div>
+                    )}
                     <div
                       style={{
                         display: "flex",
@@ -1237,7 +1451,7 @@ export function V2OperatorControlCenter({
                         </span>
                       )}
                     </div>
-                  </button>
+                  </div>
                 );
               })
             )}
@@ -1411,25 +1625,31 @@ export function V2OperatorControlCenter({
                   >
                     <span>
                       {selectedRail === "evm-erc20-base-sepolia"
-                        ? "Amount (microUSDC, 6 dec)"
-                        : "Amount (microCCD, 6 dec)"}
+                        ? "Amount (USDC)"
+                        : "Amount (CCD)"}
                     </span>
                     <input
                       type="text"
-                      inputMode="numeric"
-                      value={
+                      inputMode="decimal"
+                      value={activeAmountInput}
+                      placeholder={
                         selectedRail === "evm-erc20-base-sepolia"
-                          ? amountMicroUsdc
-                          : amountMicroCcd
+                          ? "0.10"
+                          : "0.01"
                       }
-                      onChange={(e) =>
-                        selectedRail === "evm-erc20-base-sepolia"
-                          ? setAmountMicroUsdc(e.target.value)
-                          : setAmountMicroCcd(e.target.value)
-                      }
+                      onChange={(e) => {
+                        setAmountError(null);
+                        if (selectedRail === "evm-erc20-base-sepolia") {
+                          setAmountUsdcInput(e.target.value);
+                        } else {
+                          setAmountCcdInput(e.target.value);
+                        }
+                      }}
                       style={{
                         background: "#fff",
-                        border: "1px solid #d5d8d0",
+                        border: amountError
+                          ? "1px solid #d92d20"
+                          : "1px solid #d5d8d0",
                         borderRadius: "8px",
                         padding: "7px 8px",
                         fontSize: "12px",
@@ -1437,6 +1657,32 @@ export function V2OperatorControlCenter({
                         color: "#11161c",
                       }}
                     />
+                    <span
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "10.5px",
+                        color: amountError
+                          ? "#b3261e"
+                          : parsedAmountMicro
+                            ? "#5b6470"
+                            : "#7a4e0c",
+                      }}
+                    >
+                      {amountError
+                        ? amountError
+                        : parsedAmountMicro
+                          ? `= ${formatMicroGrouped(parsedAmountMicro)} ${
+                              selectedRail === "evm-erc20-base-sepolia"
+                                ? "microUSDC"
+                                : "microCCD"
+                            }${
+                              selectedMandate &&
+                              selectedMandate.currency === selectedRailCurrency
+                                ? ` · Avail ${formatAllowanceCompact(selectedMandate.availableMinor, selectedMandate.currency)}`
+                                : ""
+                            }`
+                          : `Enter positive ${selectedRailCurrency} (max 6 decimals)`}
+                    </span>
                   </label>
                   <label
                     style={{

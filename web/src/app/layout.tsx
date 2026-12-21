@@ -8,7 +8,7 @@ import "./norway.css";
 
 const publicMode = process.env.NEXT_PUBLIC_DEMO_ONLY === "true";
 const researchDescription =
-  "Compare real merchant offers, review source evidence, and plan purchases within a research budget.";
+  "Rail-agnostic AI spend-control firewall with currency-isolated mandates, allowlists, step-up approvals, and MCP support.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(
@@ -18,7 +18,7 @@ export const metadata: Metadata = {
         : "http://127.0.0.1:3000"),
   ),
   title: {
-    default: "Earmark — Every payment has a purpose.",
+    default: "Earmark — Spending firewall for AI agents",
     template: "%s | Earmark",
   },
   applicationName: "Earmark",
@@ -28,14 +28,14 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: "Earmark",
-    title: "Earmark — Every payment has a purpose.",
+    title: "Earmark — Spending firewall for AI agents",
     description: publicMode
       ? researchDescription
       : "Task-scoped spending authority for AI agents on Concordium x402 testnet.",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Earmark — Every payment has a purpose.",
+    title: "Earmark — Spending firewall for AI agents",
   },
   robots: { index: false, follow: false },
 };
@@ -63,11 +63,12 @@ export default async function RootLayout({
           {publicMode ? (
             <>
               <span className="classic-label">
-                Earmark · Merchant research and budget review. Payment
-                execution is disabled.
+                Earmark · Rail-agnostic AI spend-control firewall (Concordium
+                CCD &amp; Base Sepolia USDC).
               </span>
               <span className="norway-label">
-                Merchant research · Budget review · Payments disabled.
+                Spend-Control Firewall · Concordium CCD &amp; Base Sepolia USDC
+                · MCP ready.
               </span>
             </>
           ) : (
@@ -79,7 +80,10 @@ export default async function RootLayout({
         <footer className="workspace-footer">
           <Brand />
           {publicMode ? (
-            <p>Compare merchant offers and review the evidence.</p>
+            <p>
+              Rail-agnostic AI spend-control firewall · Concordium Testnet &amp;
+              Base Sepolia.
+            </p>
           ) : (
             <>
               <p>Purpose-bound payments for autonomous agents.</p>
