@@ -10669,3 +10669,21 @@ Checks and limitations:
 - `git diff --stat` confirmed zero edits under `web/src/app/api/`, `web/src/lib/payment-adapters/`, `web/src/lib/concordium-session.ts`, or `database/`.
 - `node_modules` is not installed in this VM, so full `tsc` / `vitest` / `next build` verification runs on Vercel Preview for `feat/v2.1-open-onboarding`.
 - Untouched rollback refs confirmed: `main` (`d9bfaac4d9d339007987aeb81f6203bf6c0d116f`), `backup/v2.1-phase1-baseline` (`d9bfaac4d9d339007987aeb81f6203bf6c0d116f`), `backup/v2.0.1-baseline` (`5cd26a6bd35091f55fc69bf3fe89c23adf2ad52f`), and tag `v2.0.1` (`b71fd27299439e4b8df5463501126e5a20632408`).
+
+### 2026-12-21 — PR 2A UI polish: dedicated `/ai` sidebar route, resolved pending-banner cleanup & checkbox wrap (`feat/v2.1-open-onboarding`)
+
+Request: Apply two targeted UI fixes plus checkbox wrap polish on `feat/v2.1-open-onboarding` off `8525df1e66531e15dc0a3d9df81859b83336db13` without modifying backend routes, `web/src/app/api/**`, `web/src/lib/payment-adapters/**`, `web/src/lib/concordium-session.ts`, `database/`, or any rollback refs (`main`, `backup/v2.1-phase1-baseline`, `backup/v2.0.1-baseline`, tag `v2.0.1`).
+
+Changes (UI presentation layer only):
+- Added `web/src/app/ai/page.tsx`: dedicated `/ai` Server Component route (`title: "Earmark AI"`) rendering `PublicPayPalAiPage`.
+- Updated `web/src/components/public-paypal-pages.tsx`: added `Earmark AI` (`/ai`) to left sidebar `links` (`Firewall`, `Earmark AI`, `Mandates`, `Approvals`, `Activity`) with chat icon, added `section?: "firewall" | "ai"` prop to `PublicPayPalHome`, and exported `PublicPayPalAiPage`. Left legacy-only `navigation.tsx` untouched.
+- Updated `web/src/components/paypal-agent-console.tsx`: added `section?: "firewall" | "ai"` to `PayPalResearchConsole` and `PurchasingConversation`; `/` (`section="firewall"`) now renders only the hero strip (with compact `Open Earmark AI →` link) + `V2OperatorControlCenter` without stacking `PurchasingChat` underneath, while `/ai` (`section="ai"`) renders `PurchasingChat` with its focused `Earmark AI` header and shared wallet/balance/`/judge` session state.
+- Updated `web/src/components/v2-operator-panels.tsx`:
+  - Added reconciliation effect and `clearPendingBannerForApproval(approvalId)` in `handleApprovalDecision` (both simulated and live modes) so stale `PENDING_APPROVAL (202)` Execute banners automatically clear once approved, rejected, or expired (plus on `New key`, `Reset Demo`, `Exit Demo`, or clicking a compact `×` dismiss button), without clearing unrelated settled/error banners.
+  - Polished the `Require Step-Up Human Approval (requireApproval)` + Execute button row flex wrapping (`flex: "1 1 240px"`, `minWidth: 0`, top-aligned checkbox, `whiteSpace: "nowrap"` button) for narrow viewports.
+- Updated `HANDOFF-PAYPAL.md`: appended this entry.
+
+Checks and limitations:
+- Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` checks passed on `web/src/app/ai/page.tsx`, `web/src/components/paypal-agent-console.tsx`, `web/src/components/public-paypal-pages.tsx`, and `web/src/components/v2-operator-panels.tsx`.
+- `git diff --stat` confirmed zero edits under `web/src/app/api/`, `web/src/lib/payment-adapters/`, `web/src/lib/concordium-session.ts`, or `database/`.
+- `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `feat/v2.1-open-onboarding`.

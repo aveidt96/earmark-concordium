@@ -1,5 +1,6 @@
 "use client";
 import Image from "next/image";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { PurchasingChat } from "./purchasing-chat";
 import { Badge, Button, Icon } from "./glass";
@@ -66,10 +67,12 @@ function PurchasingConversation({
   result,
   loading,
   publicResearch = false,
+  section = "firewall",
 }: {
   result: PayPalAgentEvaluationResult | null;
   loading: boolean;
   publicResearch?: boolean;
+  section?: "firewall" | "ai";
 }) {
   const [chatOpen, setChatMode] = useState(false);
   const chatMode = publicResearch || chatOpen;
@@ -554,12 +557,16 @@ function PurchasingConversation({
           <div style={{ flex: "1 1 auto", minWidth: 0 }}>
             <h1>
               {publicResearch
-                ? "Spending firewall for AI agents"
+                ? section === "ai"
+                  ? "Earmark AI"
+                  : "Spending firewall for AI agents"
                 : "Policy Firewall"}
             </h1>
             <p>
               {publicResearch
-                ? "Currency-isolated mandates, EIP-55 allowlists, CIS-8004 accountability, and EU AI Act Art. 14 human approval."
+                ? section === "ai"
+                  ? "Gemini research, Concordium x402 tool chains, and policy-gated agent checkout."
+                  : "Currency-isolated mandates, EIP-55 allowlists, CIS-8004 accountability, and EU AI Act Art. 14 human approval."
                 : PUBLIC_DEMO_ONLY
                   ? "Try a controlled purchase with synthetic offers and real policy checks."
                   : "Compare synthetic offers under policy or evaluate real multi-rail guardrails."}
@@ -574,27 +581,68 @@ function PurchasingConversation({
                   marginTop: "8px",
                 }}
               >
-                <a
-                  href="https://sepolia.basescan.org/tx/0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "6px",
-                    fontFamily: "var(--font-mono)",
-                    fontSize: "11px",
-                    fontWeight: 500,
-                    color: "#0b6b4f",
-                    background: "#ddf3ea",
-                    border: "1px solid #a8dfc8",
-                    borderRadius: "999px",
-                    padding: "3px 10px",
-                    textDecoration: "none",
-                  }}
-                >
-                  <span>v2.0.1 Live Base Sepolia USDC Proof · 0xe43a...3d6ad ↗</span>
-                </a>
+                {section === "firewall" ? (
+                  <>
+                    <a
+                      href="https://sepolia.basescan.org/tx/0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "11px",
+                        fontWeight: 500,
+                        color: "#0b6b4f",
+                        background: "#ddf3ea",
+                        border: "1px solid #a8dfc8",
+                        borderRadius: "999px",
+                        padding: "3px 10px",
+                        textDecoration: "none",
+                      }}
+                    >
+                      <span>v2.0.1 Live Base Sepolia USDC Proof · 0xe43a...3d6ad ↗</span>
+                    </a>
+                    <Link
+                      href="/ai"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        fontSize: "11.5px",
+                        fontWeight: 500,
+                        color: "#11161c",
+                        background: "#fff",
+                        border: "1px solid #d5d8d0",
+                        borderRadius: "999px",
+                        padding: "3px 10px",
+                        textDecoration: "none",
+                      }}
+                    >
+                      <span>Open Earmark AI →</span>
+                    </Link>
+                  </>
+                ) : (
+                  <Link
+                    href="/"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      fontSize: "11.5px",
+                      fontWeight: 500,
+                      color: "#11161c",
+                      background: "#fff",
+                      border: "1px solid #d5d8d0",
+                      borderRadius: "999px",
+                      padding: "3px 10px",
+                      textDecoration: "none",
+                    }}
+                  >
+                    <span>← Spend Control Firewall</span>
+                  </Link>
+                )}
               </div>
             )}
           </div>
@@ -1452,88 +1500,59 @@ function PurchasingConversation({
         </section>
       </aside>
       <div className="norway-chat-panel">
-        {publicResearch && (
+        {publicResearch && section === "firewall" ? (
           <V2OperatorControlCenter
             authenticated={Boolean(walletAddress)}
             isJudgeSandbox={judgeSandboxSession}
             onPaymentSettled={refreshAudit}
             onRequestConnect={() => setWalletOpen(true)}
           />
-        )}
-        {!publicResearch && (
-          <div className="norway-card-heading">
-            <Button
-              variant={!chatMode ? "primary" : "soft"}
-              aria-pressed={!chatMode}
-              onClick={() => {
-                setChatMode(false);
-                setChatResult(null);
-              }}
-            >
-              Policy demo
-            </Button>
-            <Button
-              variant={chatMode ? "primary" : "soft"}
-              aria-pressed={chatMode}
-              onClick={() => {
-                setChatMode(true);
-                setChatResult(null);
-              }}
-            >
-              {PUBLIC_DEMO_ONLY ? "Judge sandbox" : "Live Gemini chat"}
-            </Button>
-          </div>
-        )}
-        {publicResearch && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "baseline",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: "6px 12px",
-              marginTop: "18px",
-              marginBottom: "8px",
-              padding: "0 4px",
-            }}
-          >
-            <h2
-              style={{
-                margin: 0,
-                fontSize: "12px",
-                fontFamily: "var(--font-mono)",
-                letterSpacing: "0.06em",
-                textTransform: "uppercase",
-                color: "#5b6470",
-              }}
-            >
-              x402 Research &amp; Agent Checkout
-            </h2>
-            <span style={{ fontSize: "12px", color: "#5b6470" }}>
-              Gemini research, Concordium x402 tool chains, and /judge sandbox
-            </span>
-          </div>
-        )}
-        {chatMode ? (
-          <PurchasingChat
-            judgeSandbox={judgeSandbox}
-            publicResearch={publicResearch}
-            walletLocked={!walletAddress}
-            onRequestConnect={() => setWalletOpen(true)}
-            onEvaluation={setChatResult}
-            onSettled={refreshAudit}
-            onBlocked={(code, amountMinor) =>
-              setBlockedPolicy({ code, amountMinor })
-            }
-            onDiscovery={(discovery) => {
-              setBlockedPolicy(null);
-              setActiveOfferMicroCcd(
-                discovery?.nativeX402Offer?.concordiumX402?.amountMicroCcd ??
-                  null,
-              );
-            }}
-          />
         ) : (
+          <>
+            {!publicResearch && (
+              <div className="norway-card-heading">
+                <Button
+                  variant={!chatMode ? "primary" : "soft"}
+                  aria-pressed={!chatMode}
+                  onClick={() => {
+                    setChatMode(false);
+                    setChatResult(null);
+                  }}
+                >
+                  Policy demo
+                </Button>
+                <Button
+                  variant={chatMode ? "primary" : "soft"}
+                  aria-pressed={chatMode}
+                  onClick={() => {
+                    setChatMode(true);
+                    setChatResult(null);
+                  }}
+                >
+                  {PUBLIC_DEMO_ONLY ? "Judge sandbox" : "Live Gemini chat"}
+                </Button>
+              </div>
+            )}
+            {chatMode ? (
+              <PurchasingChat
+                judgeSandbox={judgeSandbox}
+                publicResearch={publicResearch}
+                walletLocked={!walletAddress}
+                onRequestConnect={() => setWalletOpen(true)}
+                onEvaluation={setChatResult}
+                onSettled={refreshAudit}
+                onBlocked={(code, amountMinor) =>
+                  setBlockedPolicy({ code, amountMinor })
+                }
+                onDiscovery={(discovery) => {
+                  setBlockedPolicy(null);
+                  setActiveOfferMicroCcd(
+                    discovery?.nativeX402Offer?.concordiumX402?.amountMicroCcd ??
+                      null,
+                  );
+                }}
+              />
+            ) : (
           <section
             className="purchasing-chat"
             aria-label="Gemini purchasing conversation"
@@ -1638,6 +1657,8 @@ function PurchasingConversation({
               Write a purchasing instruction
             </Button>
           </section>
+        )}
+          </>
         )}
       </div>
       <aside
@@ -1915,10 +1936,19 @@ function PurchasingConversation({
   );
 }
 
-export function PayPalResearchConsole() {
+export function PayPalResearchConsole({
+  section = "firewall",
+}: {
+  section?: "firewall" | "ai";
+} = {}) {
   return (
     <section className="execution-console" aria-label="Execution Console">
-      <PurchasingConversation result={null} loading={false} publicResearch />
+      <PurchasingConversation
+        result={null}
+        loading={false}
+        publicResearch
+        section={section}
+      />
     </section>
   );
 }

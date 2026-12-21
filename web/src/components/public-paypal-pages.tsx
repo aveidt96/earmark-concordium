@@ -22,6 +22,7 @@ import { ThemeSelector, useTheme } from "./theme-provider";
 
 const links = [
   ["Firewall", "/"],
+  ["Earmark AI", "/ai"],
   ["Mandates", "/mandates"],
   ["Approvals", "/#approvals"],
   ["Activity", "/activity"],
@@ -174,12 +175,20 @@ export function PublicPayPalNavigation() {
   );
 }
 
-export function PublicPayPalHome() {
+export function PublicPayPalHome({
+  section = "firewall",
+}: {
+  section?: "firewall" | "ai";
+} = {}) {
   return (
     <main id="main" className="operational-workspace public-paypal-home">
-      <PayPalResearchConsole />
+      <PayPalResearchConsole section={section} />
     </main>
   );
+}
+
+export function PublicPayPalAiPage() {
+  return <PublicPayPalHome section="ai" />;
 }
 
 const statusPages = {
@@ -250,11 +259,13 @@ export function NorwayNavIcon({ href }: { href: string }) {
           d={
             href === "/"
               ? "M10 2l7 3v5c0 4-3 7-7 8-4-1-7-4-7-8V5z"
-              : href === "/mandates"
-                ? "M4 5h12M4 10h12M4 15h8"
-                : href === "/security"
+              : href === "/ai"
+                ? "M3 4h14v9H8l-4 3v-3H3z"
+                : href === "/mandates"
                   ? "M4 5h12M4 10h12M4 15h8"
-                  : "M3 4h14v13H3zM6 8h8M6 12h5"
+                  : href === "/security"
+                    ? "M4 5h12M4 10h12M4 15h8"
+                    : "M3 4h14v13H3zM6 8h8M6 12h5"
           }
         />
       )}

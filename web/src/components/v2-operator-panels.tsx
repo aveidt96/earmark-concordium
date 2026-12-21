@@ -487,6 +487,31 @@ export function V2OperatorControlCenter({
     );
   }, [pendingCount, demoMode]);
 
+  // Clear stale PENDING_APPROVAL Execute banner once its bound approvalId leaves PENDING.
+  useEffect(() => {
+    if (
+      !execFeedback ||
+      execFeedback.kind !== "pending" ||
+      !execFeedback.approvalId
+    ) {
+      return;
+    }
+    const matching = effectiveApprovals.find(
+      (a) => a.id === execFeedback.approvalId,
+    );
+    if (matching && matching.status !== "PENDING") {
+      setExecFeedback(null);
+    }
+  }, [effectiveApprovals, execFeedback]);
+
+  function clearPendingBannerForApproval(approvalId: string) {
+    setExecFeedback((prev) =>
+      prev && prev.kind === "pending" && prev.approvalId === approvalId
+        ? null
+        : prev,
+    );
+  }
+
   const selectedMandate =
     effectiveMandates.find((m) => m.id === effectiveSelectedMandateId) ?? null;
   const selectedRailCurrency = currencyForRail(selectedRail);
@@ -936,6 +961,12 @@ export function V2OperatorControlCenter({
           ? simulateDemoApprove(demoState, approvalId)
           : simulateDemoReject(demoState, approvalId);
       setDemoState(outcome.state);
+      if (
+        outcome.ok ||
+        (outcome.approval && outcome.approval.status !== "PENDING")
+      ) {
+        clearPendingBannerForApproval(approvalId);
+      }
       if (!outcome.ok) {
         setRowFeedback((prev) => ({
           ...prev,
@@ -985,6 +1016,9 @@ export function V2OperatorControlCenter({
       } | null;
 
       if (!res.ok || !body?.ok) {
+        if (res.status === 409 || res.status === 410) {
+          clearPendingBannerForApproval(approvalId);
+        }
         setRowFeedback((prev) => ({
           ...prev,
           [approvalId]: {
@@ -993,6 +1027,7 @@ export function V2OperatorControlCenter({
           },
         }));
       } else {
+        clearPendingBannerForApproval(approvalId);
         setRowFeedback((prev) => ({
           ...prev,
           [approvalId]: {
@@ -1905,7 +1940,12 @@ export function V2OperatorControlCenter({
                 <span>Key: {shortValue(idempotencyKey, 8, 4)}</span>
                 <button
                   type="button"
-                  onClick={() => setIdempotencyKey(generateIntentKey())}
+                  onClick={() => {
+                    setIdempotencyKey(generateIntentKey());
+                    setExecFeedback((prev) =>
+                      prev?.kind === "pending" ? null : prev,
+                    );
+                  }}
                   style={{
                     background: "#fff",
                     border: "1px solid #d5d8d0",
@@ -2190,15 +2230,18 @@ export function V2OperatorControlCenter({
                 alignItems: "center",
                 justifyContent: "space-between",
                 flexWrap: "wrap",
-                gap: "10px",
+                gap: "10px 14px",
               }}
             >
               <label
                 style={{
+                  flex: "1 1 240px",
+                  minWidth: 0,
                   display: "inline-flex",
-                  alignItems: "center",
-                  gap: "7px",
+                  alignItems: "flex-start",
+                  gap: "8px",
                   fontSize: "12px",
+                  lineHeight: 1.4,
                   color: "#11161c",
                   cursor: "pointer",
                 }}
@@ -2207,6 +2250,7 @@ export function V2OperatorControlCenter({
                   type="checkbox"
                   checked={requireApproval}
                   onChange={(e) => setRequireApproval(e.target.checked)}
+                  style={{ marginTop: "2px", flexShrink: 0 }}
                 />
                 <span>
                   Require Step-Up Human Approval (
@@ -2222,6 +2266,9 @@ export function V2OperatorControlCenter({
                 disabled={execBusy}
                 onClick={() => void handleUnifiedExecute()}
                 style={{
+                  flex: "0 0 auto",
+                  marginLeft: "auto",
+                  whiteSpace: "nowrap",
                   background: "#0d131a",
                   color: "#fff",
                   border: "1px solid #0d131a",
@@ -2247,7 +2294,8 @@ export function V2OperatorControlCenter({
               <div
                 role="status"
                 style={{
-                  padding: "10px 12px",
+                  position: "relative",
+                  padding: "10px 32px 10px 12px",
                   borderRadius: "10px",
                   fontSize: "12px",
                   lineHeight: 1.5,
@@ -2271,6 +2319,31 @@ export function V2OperatorControlCenter({
                         : "#b3261e",
                 }}
               >
+                <button
+                  type="button"
+                  aria-label="Dismiss status message"
+                  onClick={() => setExecFeedback(null)}
+                  style={{
+                    position: "absolute",
+                    top: "8px",
+                    right: "8px",
+                    width: "22px",
+                    height: "22px",
+                    borderRadius: "999px",
+                    border: "1px solid currentColor",
+                    background: "transparent",
+                    color: "inherit",
+                    opacity: 0.72,
+                    fontSize: "13px",
+                    lineHeight: 1,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                  }}
+                >
+                  ×
+                </button>
                 {execFeedback.kind === "settled" && (
                   <div style={{ display: "grid", gap: "4px" }}>
                     <div
