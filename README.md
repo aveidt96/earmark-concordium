@@ -21,6 +21,33 @@ Rail-agnostic, fail-closed AI spend-control firewall with two-tier wallet custod
 
 ---
 
+## Live Verification (`v2.0.1`)
+
+### Release & Live Links
+
+- **GitHub Release (`v2.0.1`, tagged at `b71fd27`):** [https://github.com/aveidt96/earmark-concordium/releases/tag/v2.0.1](https://github.com/aveidt96/earmark-concordium/releases/tag/v2.0.1)
+- **Production Console:** [https://earmark-concordium.vercel.app](https://earmark-concordium.vercel.app)
+- **Read-Only Judge Sandbox:** [https://earmark-concordium.vercel.app/judge](https://earmark-concordium.vercel.app/judge)
+- **MCP Endpoint (`2025-03-26` Streamable HTTP):** [https://earmark-concordium.vercel.app/api/mcp](https://earmark-concordium.vercel.app/api/mcp)
+
+### Base Sepolia USDC (`eip155:84532`) Step-Up HITL Settlement
+
+- **Transfer:** `0.100000 USDC` (`100000` microUSDC) via EU AI Act Art. 14 Step-Up approval (`PENDING_APPROVAL` -> `Approve & Execute`)
+- **BaseScan TX:** [https://sepolia.basescan.org/tx/0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad](https://sepolia.basescan.org/tx/0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad)
+- **Block / Status:** `74702726` / `0x1` (`2026-12-21T14:13:33.893Z`)
+- **Agent Wallet:** [`0x9B27eDD511E3d384d86752beC13B69C188bF3e17`](https://sepolia.basescan.org/address/0x9B27eDD511E3d384d86752beC13B69C188bF3e17)
+- **Allowlisted Recipient:** `0xd13194886447680Cf44d3B667a7C54Ba93d4Dac0`
+- **USDC Contract:** `0x036CbD53842c5426634e7929541eC2318f3dCF7e`
+- **Gas / Total Fee:** `62,159` gas @ `0.006 Gwei` (`0.000000372954045697 ETH` L2 + L1)
+- **Neon Ledger Match:** `attemptId` `b5cdb55e-87cb-4b50-b5fd-8c0f835ed755`, `mandateId` `444b24d7-5f39-4625-b403-9d71a9020fd1` (`capMinor: 10000000`, `consumedMinor: 100000`), `requestId` `157dbc0d-5d98-47ba-80a1-56aa091f9327`, `state: SUCCEEDED` / `budgetState: CONSUMED`, `policyVersion: neon-policy-v1`
+
+### External MCP E2E & REST/MCP Parity (`6/6 PASS`)
+
+- Verified `initialize` + `tools/list` (`5/5` tools) + `earmark_list_rails` (`3/3` rails sharing `listEnrichedPaymentRails()` across REST and MCP, exposing `configured: true`, `agentAddress`, and `agentExplorerUrl`).
+- Verified fail-closed unauthenticated `earmark_balance` (`UNAUTHORIZED`), Bearer `/judge` balance read with explicit `mandate.currency`, cross-currency `CURRENCY_MISMATCH` block (no `txHash`), non-blocking `PENDING_APPROVAL` queuing with idempotent `requestId` replay, and `PAYMENT_APPROVAL_REQUESTED` audit log (`policyVersion: neon-policy-v1`, `oversight: eu-ai-act-article-14`).
+
+---
+
 ## 7-Stage Fail-Closed Execution Pipeline
 
 Every unified payment (`POST /api/payments/execute` and MCP `earmark_pay`, implemented in `web/src/lib/payment-adapters/executor.ts`) runs through 7 deterministic stages before any private key signs a transaction:

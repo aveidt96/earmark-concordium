@@ -1,6 +1,6 @@
 # Earmark PayPal — active handoff and change log
 
-Last updated: **2026-12-08**
+Last updated: **2026-12-21**
 
 This is the active handoff for Earmark PayPal. The inherited root `HANDOFF` file
 contains original Monad project history. All future changes must be recorded
@@ -8,9 +8,21 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-21: `v2.0.1` released and live Base Sepolia USDC + MCP proof-of-work
+  documented on `main` (annotated tag `v2.0.1` at `b71fd27`, GitHub Release
+  `https://github.com/aveidt96/earmark-concordium/releases/tag/v2.0.1`).** Live
+  Base Sepolia USDC (`eip155:84532`) EU AI Act Art. 14 Step-Up HITL settlement
+  verified on-chain (`0.100000 USDC`, block `74702726`, `status: 0x1`, TX
+  `0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad`) and
+  matched in Neon (`attemptId` `b5cdb55e-87cb-4b50-b5fd-8c0f835ed755`,
+  `mandateId` `444b24d7-5f39-4625-b403-9d71a9020fd1`, `consumedMinor: 100000`).
+  External MCP E2E passed `6/6` against `/api/mcp`. Post-tx agent wallet state:
+  `19.900000 USDC`, `0.004999627045954303 ETH`, outbound nonce `1`. Docs-only
+  update; `v2.0.1` tag remains pinned at `b71fd27`.
+
 - **2026-12-20: REST/MCP parity for `earmark_list_rails` and explicit
-  `mandate.currency` on `earmark_balance` (`fix/mcp-rails-parity`).** Extracted
-  `getPublicEvmAgentAddress()` into `listEnrichedPaymentRails()` in
+  `mandate.currency` on `earmark_balance` (deployed to `main` `b71fd27`).**
+  Extracted `getPublicEvmAgentAddress()` into `listEnrichedPaymentRails()` in
   `web/src/lib/payment-adapters/registry.ts`, reused by both
   `GET /api/payments/rails` and MCP `earmark_list_rails`. Added resolved
   `mandate.currency` via `resolveMandateCurrency(row.currency, ownerAddress)` to
@@ -10557,3 +10569,25 @@ Changes:
 
 Checks and limitations:
 - Node 22 `stripTypeScriptTypes` syntax validation run on `registry.ts`, `rails/route.ts`, and `mcp/tools.ts`; full TypeScript + Next.js build verified via Vercel Preview before merging to `main` (no local `node_modules` in this VM).
+
+### 2026-12-21 — `v2.0.1` release, live Base Sepolia USDC proof-of-work & docs update (`main`)
+
+Request: Add the `v2.0.1` live proof-of-work verification links and results to `README.md` and `HANDOFF-PAYPAL.md` as a docs-only commit on `main` without modifying `web/` or moving/re-tagging `v2.0.1`.
+
+Changes:
+- `README.md`: added `## Live Verification (v2.0.1)` right after `## Live Production Links & Demo Video` covering the `v2.0.1` GitHub Release URL, live endpoints, Base Sepolia USDC (`eip155:84532`) EU AI Act Art. 14 Step-Up HITL settlement receipt, and `6/6 PASS` external MCP E2E / REST-MCP parity summary. No em dashes introduced.
+- `HANDOFF-PAYPAL.md`: bumped `Last updated` to `2026-12-21`, prepended the `v2.0.1` proof-of-work summary bullet, updated the `2026-12-20` `fix/mcp-rails-parity` bullet to note deployment on `main` (`b71fd27`), and appended this dated session entry.
+
+Recorded verification facts (`v2.0.1` at `b71fd27299439e4b8df5463501126e5a20632408`, GitHub Release `https://github.com/aveidt96/earmark-concordium/releases/tag/v2.0.1`):
+- Previously verified live Base Sepolia USDC settlement: `0.100000 USDC` (`100000` microUSDC) to allowlisted recipient `0xd13194886447680Cf44d3B667a7C54Ba93d4Dac0` from agent wallet `0x9B27eDD511E3d384d86752beC13B69C188bF3e17` (USDC contract `0x036CbD53842c5426634e7929541eC2318f3dCF7e`), TX `0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad`, block `74702726`, `status: 0x1` (`2026-12-21T14:13:33.893Z`), gas `62,159` @ `0.006 Gwei` (total fee `0.000000372954045697 ETH` L2 + L1).
+- Post-tx agent wallet state: `19.900000 USDC`, `0.004999627045954303 ETH`, outbound nonce `1`.
+- Matched Neon ledger record: `attemptId` `b5cdb55e-87cb-4b50-b5fd-8c0f835ed755`, `mandateId` `444b24d7-5f39-4625-b403-9d71a9020fd1` (`capMinor: 10000000`, `consumedMinor: 100000`), `requestId` `157dbc0d-5d98-47ba-80a1-56aa091f9327`, `state: SUCCEEDED`, `budgetState: CONSUMED`, `policyVersion: neon-policy-v1`.
+- Previously verified external MCP E2E & REST/MCP parity (`6/6 PASS`): `initialize`, `tools/list` (`5/5` tools), `earmark_list_rails` (`3/3` rails sharing `listEnrichedPaymentRails()`), unauthenticated `earmark_balance` (`UNAUTHORIZED`), Bearer `/judge` balance read with explicit `mandate.currency`, cross-currency `CURRENCY_MISMATCH` block (no `txHash`), non-blocking `PENDING_APPROVAL` queuing with idempotent `requestId` replay, and `PAYMENT_APPROVAL_REQUESTED` audit log (`policyVersion: neon-policy-v1`, `oversight: eu-ai-act-article-14`).
+
+Known limitations & next steps (optional polish):
+- Approval ID `db31c6ab-e2b4-44dc-9c24-e0085b8288a3` is behind authenticated endpoints (`GET /api/payments/approvals` properly returns `401` unauthenticated and `/activity` does not expose raw `approvalId`), so confirming its `EXECUTED` status pill in the authenticated Operator Console UI remains an optional manual check.
+- Consider reviewing newer MCP Streamable HTTP specification updates as optional polish for `v2.1`.
+
+Checks and limitations:
+- Docs-only commit: `git diff --stat` confirmed only `README.md` and `HANDOFF-PAYPAL.md` modified; zero changes under `web/`.
+- Tag `v2.0.1` remains pinned at `b71fd27299439e4b8df5463501126e5a20632408` (not moved or re-tagged). No new tests or live transactions were executed during this docs-only session.
