@@ -552,14 +552,51 @@ function PurchasingConversation({
         )}
         <header className="norway-page-heading">
           <div style={{ flex: "1 1 auto", minWidth: 0 }}>
-            <h1>Agent checkout</h1>
+            <h1>
+              {publicResearch
+                ? "Spending firewall for AI agents"
+                : "Policy Firewall"}
+            </h1>
             <p>
               {publicResearch
-                ? "Research real merchants and compare offers within your budget."
+                ? "Currency-isolated mandates, EIP-55 allowlists, CIS-8004 accountability, and EU AI Act Art. 14 human approval."
                 : PUBLIC_DEMO_ONLY
                   ? "Try a controlled purchase with synthetic offers and real policy checks."
-                  : "Compare synthetic offers under policy or research real merchants for manual review."}
+                  : "Compare synthetic offers under policy or evaluate real multi-rail guardrails."}
             </p>
+            {publicResearch && (
+              <div
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "6px",
+                  marginTop: "8px",
+                }}
+              >
+                <a
+                  href="https://sepolia.basescan.org/tx/0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "11px",
+                    fontWeight: 500,
+                    color: "#0b6b4f",
+                    background: "#ddf3ea",
+                    border: "1px solid #a8dfc8",
+                    borderRadius: "999px",
+                    padding: "3px 10px",
+                    textDecoration: "none",
+                  }}
+                >
+                  <span>v2.0.1 Live Base Sepolia USDC Proof · 0xe43a...3d6ad ↗</span>
+                </a>
+              </div>
+            )}
           </div>
           <div
             ref={walletMenuRef}
@@ -1173,7 +1210,7 @@ function PurchasingConversation({
               >
                 {publicResearch
                   ? walletAddress
-                    ? "x402 Settlement Ready"
+                    ? "Policy Firewall Ready"
                     : "Wallet Locked"
                   : chatMode
                     ? "Evaluation only"
@@ -1197,7 +1234,7 @@ function PurchasingConversation({
               </strong>
               <p>
                 {walletAddress
-                  ? "Balance authorized for autonomous Concordium x402 settlements."
+                  ? "Concordium CCD allowance governed by Neon mandates. Switch rails below for Base Sepolia USDC."
                   : "Connect Concordium Wallet to unlock your vault."}
               </p>
               {rotateOpen && walletAddress && !judgeSandboxSession && (
@@ -1415,6 +1452,14 @@ function PurchasingConversation({
         </section>
       </aside>
       <div className="norway-chat-panel">
+        {publicResearch && (
+          <V2OperatorControlCenter
+            authenticated={Boolean(walletAddress)}
+            isJudgeSandbox={judgeSandboxSession}
+            onPaymentSettled={refreshAudit}
+            onRequestConnect={() => setWalletOpen(true)}
+          />
+        )}
         {!publicResearch && (
           <div className="norway-card-heading">
             <Button
@@ -1437,6 +1482,36 @@ function PurchasingConversation({
             >
               {PUBLIC_DEMO_ONLY ? "Judge sandbox" : "Live Gemini chat"}
             </Button>
+          </div>
+        )}
+        {publicResearch && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "baseline",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "6px 12px",
+              marginTop: "18px",
+              marginBottom: "8px",
+              padding: "0 4px",
+            }}
+          >
+            <h2
+              style={{
+                margin: 0,
+                fontSize: "12px",
+                fontFamily: "var(--font-mono)",
+                letterSpacing: "0.06em",
+                textTransform: "uppercase",
+                color: "#5b6470",
+              }}
+            >
+              x402 Research &amp; Agent Checkout
+            </h2>
+            <span style={{ fontSize: "12px", color: "#5b6470" }}>
+              Gemini research, Concordium x402 tool chains, and /judge sandbox
+            </span>
           </div>
         )}
         {chatMode ? (
@@ -1564,14 +1639,6 @@ function PurchasingConversation({
             </Button>
           </section>
         )}
-        {publicResearch && (
-          <V2OperatorControlCenter
-            authenticated={Boolean(walletAddress)}
-            isJudgeSandbox={judgeSandboxSession}
-            onPaymentSettled={refreshAudit}
-            onRequestConnect={() => setWalletOpen(true)}
-          />
-        )}
       </div>
       <aside
         className="norway-policy-rail"
@@ -1630,9 +1697,9 @@ function PurchasingConversation({
               },
               {
                 id: "gas",
-                label: "Gas fee sponsored",
+                label: "Multi-rail gas policy",
                 passed: gasFreeOk,
-                code: "GAS_FREE",
+                code: "CCD_FREE / EVM_L2",
               },
             ];
             const passedCount = liveChecks.filter((c) => c.passed).length;
@@ -1826,19 +1893,20 @@ function PurchasingConversation({
           </h3>
           <p>
             {publicResearch
-              ? "Earmark AI keeps PayPal credentials out of research requests."
-              : "Gemini never receives PayPal credentials."}
+              ? "AI agents never receive signing keys or wallet credentials."
+              : "AI agents never receive signing keys or payment credentials."}
           </p>
           <p>
             {publicResearch
-              ? "Online research uses public merchant sources."
+              ? "Every intent passes deterministic Neon currency, allowlist, and cap checks before signing."
               : chatMode && !judgeSandbox
                 ? "Controlled evaluations use a bounded synthetic catalog. Online research uses public merchant sources."
                 : "Only permitted synthetic catalog and policy data may leave the server."}
           </p>
           {!publicResearch && (
             <p>
-              Owner authorization and PayPal buyer approval remain mandatory.
+              Owner authorization and EU AI Act Art. 14 step-up approval remain
+              mandatory.
             </p>
           )}
         </section>

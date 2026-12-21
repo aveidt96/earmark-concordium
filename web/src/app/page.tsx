@@ -3,7 +3,7 @@ import { PublicPayPalHome } from "../components/public-paypal-pages";
 export const metadata: Metadata = {
   title:
     process.env.NEXT_PUBLIC_DEMO_ONLY === "true"
-      ? "Merchant research"
+      ? "Spend Control Firewall"
       : "Workspace",
 };
 export default async function Home() {

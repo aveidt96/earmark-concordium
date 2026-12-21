@@ -21,15 +21,79 @@ import { PayPalResearchConsole } from "./paypal-agent-console";
 import { ThemeSelector, useTheme } from "./theme-provider";
 
 const links = [
-  ["Checkout", "/"],
+  ["Firewall", "/"],
   ["Mandates", "/mandates"],
-  ["Policies", "/"],
+  ["Approvals", "/#approvals"],
   ["Activity", "/activity"],
 ] as const;
 
 export function PublicPayPalNavigation() {
   const pathname = usePathname();
   const { preference } = useTheme();
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [activeHash, setActiveHash] = useState("");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncHash = () => setActiveHash(window.location.hash || "");
+    const handleApprovalsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ pendingCount?: number }>).detail;
+      if (typeof detail?.pendingCount === "number") {
+        setPendingApprovals(Math.max(0, detail.pendingCount));
+      }
+    };
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    window.addEventListener(
+      "earmark:approvals-updated",
+      handleApprovalsUpdated,
+    );
+    return () => {
+      window.removeEventListener("hashchange", syncHash);
+      window.removeEventListener(
+        "earmark:approvals-updated",
+        handleApprovalsUpdated,
+      );
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pathname === "/") return;
+    let cancelled = false;
+    void fetchConcordiumBalance()
+      .then((snap) => {
+        if (cancelled || !snap?.authenticated) {
+          if (!cancelled) setPendingApprovals(0);
+          return null;
+        }
+        return fetch("/api/payments/approvals?status=PENDING&limit=20", {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+      })
+      .then(async (res) => {
+        if (cancelled || !res || !res.ok) return;
+        const body = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          count?: number;
+          approvals?: unknown[];
+        } | null;
+        if (!cancelled && body?.ok) {
+          const next =
+            typeof body.count === "number"
+              ? body.count
+              : Array.isArray(body.approvals)
+                ? body.approvals.length
+                : 0;
+          setPendingApprovals(Math.max(0, next));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname]);
+
   return (
     <header className="floating-nav">
       <Link href="/" aria-label="Earmark home">
@@ -43,20 +107,65 @@ export function PublicPayPalNavigation() {
         )}
       </Link>
       <nav className="nav-links" aria-label="Main navigation">
-        {links.map(([label, href]) => (
-          <Link
-            key={label}
-            href={href}
-            className={
-              label !== "Policies" && pathname === href ? "active" : undefined
-            }
-          >
-            {preference === "norway" && (
-              <NorwayNavIcon href={label === "Policies" ? "/security" : href} />
-            )}
-            {label}
-          </Link>
-        ))}
+        {links.map(([label, href]) => {
+          const isApprovals = href === "/#approvals";
+          const isActive = isApprovals
+            ? pathname === "/" && activeHash === "#approvals"
+            : href === "/"
+              ? pathname === "/" && activeHash !== "#approvals"
+              : pathname === href;
+          return (
+            <Link
+              key={label}
+              href={href}
+              className={isActive ? "active" : undefined}
+              onClick={(event) => {
+                if (isApprovals && pathname === "/") {
+                  event.preventDefault();
+                  window.history.replaceState(null, "", "/#approvals");
+                  setActiveHash("#approvals");
+                  window.dispatchEvent(
+                    new CustomEvent("earmark:open-firewall-tab", {
+                      detail: { tab: "approvals" },
+                    }),
+                  );
+                } else if (href === "/" && pathname === "/") {
+                  if (activeHash === "#approvals") {
+                    window.history.replaceState(null, "", "/");
+                    setActiveHash("");
+                  }
+                  window.dispatchEvent(
+                    new CustomEvent("earmark:open-firewall-tab", {
+                      detail: { tab: "rails" },
+                    }),
+                  );
+                }
+              }}
+            >
+              {preference === "norway" && <NorwayNavIcon href={href} />}
+              <span>{label}</span>
+              {isApprovals && pendingApprovals > 0 && (
+                <span
+                  aria-label={`${pendingApprovals} pending approvals`}
+                  style={{
+                    marginLeft: "auto",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "10.5px",
+                    fontWeight: 600,
+                    background: "#fff9ec",
+                    color: "#7a4e0c",
+                    border: "1px solid #e6c68a",
+                    borderRadius: "999px",
+                    padding: "1px 6px",
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {pendingApprovals}
+                </span>
+              )}
+            </Link>
+          );
+        })}
       </nav>
       <div className="nav-actions">
         <ThemeSelector />
@@ -76,19 +185,19 @@ export function PublicPayPalHome() {
 const statusPages = {
   mandate: [
     "Mandates",
-    "Your research budget compares offers. It does not authorize spending.",
+    "Currency-isolated spending mandates govern Concordium (CCD) and Base Sepolia (USDC) execution caps.",
   ],
   payment: [
-    "Purchases",
-    "Payment execution is disabled. Any purchase takes place on the official merchant site.",
+    "Policy Execution",
+    "Execute policy-gated multi-rail payments from the Firewall Control Center with idempotency and allowlist enforcement.",
   ],
   activity: [
     "Activity",
-    "Research and manual checkout selections stay in this session. They do not create payment records.",
+    "Inspect settled transactions, blocked policy attempts, and EU AI Act Article 12 JSON audit exports on /activity.",
   ],
   policy: [
-    "Policies",
-    "Each offer is checked against source evidence and your research budget. Discovered merchants cannot be paid through Earmark.",
+    "Policies & Guardrails",
+    "Every agent payment is validated pre-sign against currency isolation, EIP-55/Base58 allowlists, mandate caps, and EU AI Act Art. 14 step-up approvals.",
   ],
 } as const;
 
@@ -107,7 +216,7 @@ export function PublicPayPalStatusPage({
       </div>
       <Panel>
         <p>{description}</p>
-        <Link href="/">Back to merchant research</Link>
+        <Link href="/">Open Spend Control Firewall</Link>
       </Panel>
     </main>
   );
@@ -131,13 +240,18 @@ export function NorwayNavIcon({ href }: { href: string }) {
           <circle cx="10" cy="10" r="7" />
           <path d="M10 6v4l3 2" />
         </>
+      ) : href === "/#approvals" ? (
+        <>
+          <rect x="3" y="4" width="14" height="12" rx="2.5" />
+          <path d="M7 10l2 2 4-4" />
+        </>
       ) : (
         <path
           d={
             href === "/"
-              ? "M3 4h14v9H8l-4 3v-3H3z"
+              ? "M10 2l7 3v5c0 4-3 7-7 8-4-1-7-4-7-8V5z"
               : href === "/mandates"
-                ? "M10 2l6 2v5c0 4-3 7-6 9-3-2-6-5-6-9V4z"
+                ? "M4 5h12M4 10h12M4 15h8"
                 : href === "/security"
                   ? "M4 5h12M4 10h12M4 15h8"
                   : "M3 4h14v13H3zM6 8h8M6 12h5"
@@ -338,8 +452,8 @@ export function ConcordiumActivityFeed({
         <div>
           <h1>Activity</h1>
           <p>
-            Concordium x402 settlements, Earmark funding and defunding, and
-            policy blocks.
+            Multi-rail settlements (Concordium CCD &amp; Base Sepolia USDC),
+            Earmark funding, and policy blocks.
           </p>
         </div>
         <div
@@ -405,7 +519,7 @@ export function ConcordiumActivityFeed({
               textDecoration: "none",
             }}
           >
-            Back to checkout
+            Back to firewall
           </Link>
         </div>
       </header>
@@ -465,14 +579,28 @@ export function ConcordiumActivityFeed({
         </section>
       )}
 
-      <section className="glass" aria-label="Concordium activity ledger">
+      <section className="glass" aria-label="Firewall activity ledger">
         {visibleEvents.length === 0 ? (
           <p style={{ margin: 0, color: "#5b6470" }}>
-            No Concordium activity recorded yet.
+            No firewall activity recorded yet.
           </p>
         ) : (
           <div style={{ display: "grid", gap: "12px" }}>
-            {visibleEvents.map((event) => (
+            {visibleEvents.map((event) => {
+              const isEvmUsdc = Boolean(
+                event.network?.trim().toLowerCase().startsWith("eip155:"),
+              );
+              const formattedAmount = isEvmUsdc
+                ? /^\d+$/.test(event.amountMinor)
+                  ? `${(BigInt(event.amountMinor) / 1_000_000n).toString()}.${(BigInt(event.amountMinor) % 1_000_000n).toString().padStart(6, "0").slice(0, 4)} USDC`
+                  : `${event.amountMinor} USDC`
+                : formatCcdFromMicro(event.amountMinor);
+              const microUnitLabel = isEvmUsdc ? "microUSDC" : "microCCD";
+              const badgeLabel =
+                event.type === "x402 Settlement" && isEvmUsdc
+                  ? "USDC Settlement"
+                  : event.type;
+              return (
               <article
                 key={event.id}
                 className="concordium-activity-row"
@@ -497,7 +625,7 @@ export function ConcordiumActivityFeed({
                       gap: "8px",
                     }}
                   >
-                    <span className={`badge ${event.tone}`}>{event.type}</span>
+                    <span className={`badge ${event.tone}`}>{badgeLabel}</span>
                     <strong
                       style={{
                         fontFamily: "var(--font-mono)",
@@ -511,7 +639,7 @@ export function ConcordiumActivityFeed({
                             event.type === "x402 Settlement"
                           ? "-"
                           : ""}
-                      {formatCcdFromMicro(event.amountMinor)}
+                      {formattedAmount}
                     </strong>
                     <span
                       style={{
@@ -520,7 +648,7 @@ export function ConcordiumActivityFeed({
                         color: "#5b6470",
                       }}
                     >
-                      ({event.amountMinor} microCCD)
+                      ({event.amountMinor} {microUnitLabel})
                     </span>
                   </div>
                   <div
@@ -680,7 +808,8 @@ export function ConcordiumActivityFeed({
                   )}
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -694,10 +823,20 @@ export interface ConcordiumMandateRow {
   consumedMinor: string;
   status: string;
   createdAt: string;
+  currency?: string;
 }
 
 function formatGroupedMicro(value: string): string {
   return value.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function formatAssetFromMicro(value: string, currency: string): string {
+  if (currency === "CCD") return formatCcdFromMicro(value);
+  if (!/^\d+$/.test(value)) return `${value} ${currency}`;
+  const big = BigInt(value);
+  const whole = big / 1_000_000n;
+  const frac = (big % 1_000_000n).toString().padStart(6, "0").slice(0, 4);
+  return `${whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${frac} ${currency}`;
 }
 
 export function ConcordiumMandatesView({
@@ -720,6 +859,9 @@ export function ConcordiumMandatesView({
   const [walletBalanceMicro, setWalletBalanceMicro] = useState<string | null>(
     null,
   );
+  const [mandateCurrencies, setMandateCurrencies] = useState<
+    Record<string, string>
+  >({});
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletNote, setWalletNote] = useState("");
   const isJudgeMode = walletAddress === "judge-sandbox";
@@ -735,6 +877,40 @@ export function ConcordiumMandatesView({
     } else {
       setWalletBalanceMicro(null);
     }
+
+    if (!authenticatedOwnerAddress) {
+      setMandateCurrencies({});
+      return;
+    }
+
+    let cancelled = false;
+    void fetch("/api/payments/mandates", {
+      cache: "no-store",
+      credentials: "same-origin",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          body: {
+            ok?: boolean;
+            mandates?: Array<{ id?: string; currency?: string }>;
+          } | null,
+        ) => {
+          if (cancelled || !body?.ok || !Array.isArray(body.mandates)) return;
+          const next: Record<string, string> = {};
+          for (const item of body.mandates) {
+            if (typeof item.id === "string" && typeof item.currency === "string") {
+              next[item.id] = item.currency;
+            }
+          }
+          setMandateCurrencies(next);
+        },
+      )
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
   }, [authenticatedOwnerAddress]);
 
   async function handleConnectWallet() {
@@ -780,6 +956,9 @@ export function ConcordiumMandatesView({
 
   const primary = mandates[0] ?? null;
   const priorEpochs = mandates.slice(1);
+  const primaryCurrency = primary
+    ? (mandateCurrencies[primary.id] ?? primary.currency ?? "CCD")
+    : "CCD";
   const primaryCap = primary ? BigInt(primary.capMinor) : 0n;
   const primaryConsumed = primary ? BigInt(primary.consumedMinor) : 0n;
   const primaryClosed = !primary || primary.status === "CLOSED";
@@ -814,8 +993,8 @@ export function ConcordiumMandatesView({
         <div style={{ minWidth: 0 }}>
           <h1>Mandates</h1>
           <p>
-            Append-only spending allowances enforced at the PostgreSQL trigger
-            layer.
+            Append-only spending allowances (Concordium CCD &amp; Base Sepolia
+            USDC) enforced at the PostgreSQL trigger layer.
           </p>
         </div>
         <div
@@ -993,7 +1172,7 @@ export function ConcordiumMandatesView({
         }}
       >
         <section
-          aria-label="Active Concordium x402 Allowance"
+          aria-label="Active Spending Allowance"
           style={{
             background: "#fff",
             border: "1px solid #e4e6e0",
@@ -1011,7 +1190,7 @@ export function ConcordiumMandatesView({
               }}
             >
               <h2 style={{ margin: 0, fontSize: "18px", color: "#11161c" }}>
-                Active Concordium x402 Allowance
+                Active Spending Allowance ({primaryCurrency})
               </h2>
               <span
                 style={{
@@ -1046,8 +1225,8 @@ export function ConcordiumMandatesView({
                   }}
                 />
                 {!primaryClosed && primaryAvailable > 0n
-                  ? "ACTIVE · Trigger Protected"
-                  : "CLOSED · 0 CCD"}
+                  ? `ACTIVE · ${primaryCurrency} · Trigger Protected`
+                  : `CLOSED · 0 ${primaryCurrency}`}
               </span>
             </div>
 
@@ -1119,7 +1298,7 @@ export function ConcordiumMandatesView({
                     color: "#11161c",
                   }}
                 >
-                  {formatCcdFromMicro(primaryCap.toString())}
+                  {formatAssetFromMicro(primaryCap.toString(), primaryCurrency)}
                 </strong>
               </div>
               <div>
@@ -1130,7 +1309,7 @@ export function ConcordiumMandatesView({
                     marginBottom: "4px",
                   }}
                 >
-                  Consumed (x402)
+                  Consumed
                 </div>
                 <strong
                   style={{
@@ -1139,7 +1318,10 @@ export function ConcordiumMandatesView({
                     color: "#11161c",
                   }}
                 >
-                  {formatCcdFromMicro(primaryConsumed.toString())}
+                  {formatAssetFromMicro(
+                    primaryConsumed.toString(),
+                    primaryCurrency,
+                  )}
                 </strong>
               </div>
               <div>
@@ -1159,13 +1341,21 @@ export function ConcordiumMandatesView({
                     color: "#0B6B4F",
                   }}
                 >
-                  {formatCcdFromMicro(primaryAvailable.toString())}
+                  {formatAssetFromMicro(
+                    primaryAvailable.toString(),
+                    primaryCurrency,
+                  )}
                 </strong>
               </div>
             </div>
           </section>
 
-          {priorEpochs.map((row) => (
+          {priorEpochs.map((row) => {
+            const rowCurrency =
+              mandateCurrencies[row.id] ?? row.currency ?? "CCD";
+            const rowMicroUnit =
+              rowCurrency === "USDC" ? "microUSDC" : "microCCD";
+            return (
             <article
               key={row.id}
               style={{
@@ -1208,7 +1398,11 @@ export function ConcordiumMandatesView({
                     color: "#5b6470",
                   }}
                 >
-                  {row.status === "CLOSED" ? "CLOSED" : "SUPERSEDED"}
+                  {row.status === "ACTIVE"
+                    ? `ACTIVE · ${rowCurrency}`
+                    : row.status === "CLOSED"
+                      ? "CLOSED"
+                      : "SUPERSEDED"}
                 </span>
               </div>
             <p
@@ -1220,12 +1414,13 @@ export function ConcordiumMandatesView({
                 color: "#5b6470",
               }}
             >
-              Cap: {formatCcdFromMicro(row.capMinor)} (
-              {formatGroupedMicro(row.capMinor)} microCCD) · Consumed:{" "}
-              {formatGroupedMicro(row.consumedMinor)} microCCD
+              Cap: {formatAssetFromMicro(row.capMinor, rowCurrency)} (
+              {formatGroupedMicro(row.capMinor)} {rowMicroUnit}) · Consumed:{" "}
+              {formatGroupedMicro(row.consumedMinor)} {rowMicroUnit}
             </p>
           </article>
-        ))}
+            );
+          })}
       </div>
       )}
     </main>

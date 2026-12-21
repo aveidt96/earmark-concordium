@@ -8,6 +8,21 @@ here, as required by the user and the root [AGENTS.md](AGENTS.md).
 
 ## Current project state
 
+- **2026-12-21: Phase 1 UI/UX Firewall cleanup implemented on branch
+  `feat/v2.1-firewall-ux` (awaiting Vercel Preview review; `main` `5cd26a6`,
+  `backup/v2.0.1-baseline` `5cd26a6`, and `v2.0.1` `b71fd27` untouched).**
+  Promoted `V2OperatorControlCenter` above `PurchasingChat` on `/` with a
+  concise v2 Firewall hero strip and clickable `v2.0.1` BaseScan proof link
+  (`0xe43a...3d6ad`), added default-ON Active Mandate <-> Payment Rail
+  auto-sync with an opt-in `Allow mismatch (test 403 block)` toggle, upgraded
+  Execute amounts to human-readable decimals (`0.10 USDC`, `0.01 CCD`) with
+  live atomic preview, replaced sidebar nav with `Firewall` / `Mandates` /
+  `Approvals` (live pending badge without unauthenticated `401` spam) /
+  `Activity`, fixed `USDC`/`microUSDC` display on `/activity` and `/mandates`,
+  and retired legacy PayPal / `"Payments disabled"` copy in active UI. Pure
+  presentation-layer pass; zero edits to `web/src/app/api/**`, `web/src/lib/**`,
+  auth, MCP, or Neon schema.
+
 - **2026-12-21: `v2.0.1` released and live Base Sepolia USDC + MCP proof-of-work
   documented on `main` (annotated tag `v2.0.1` at `b71fd27`, GitHub Release
   `https://github.com/aveidt96/earmark-concordium/releases/tag/v2.0.1`).** Live
@@ -10591,3 +10606,35 @@ Known limitations & next steps (optional polish):
 Checks and limitations:
 - Docs-only commit: `git diff --stat` confirmed only `README.md` and `HANDOFF-PAYPAL.md` modified; zero changes under `web/`.
 - Tag `v2.0.1` remains pinned at `b71fd27299439e4b8df5463501126e5a20632408` (not moved or re-tagged). No new tests or live transactions were executed during this docs-only session.
+
+### 2026-12-21 — Phase 1 UI/UX Firewall cleanup (`feat/v2.1-firewall-ux`)
+
+Request: Implement the presentation-only Phase 1 UI/UX pass strictly on `feat/v2.1-firewall-ux` off `main` (`5cd26a6bd35091f55fc69bf3fe89c23adf2ad52f`) without touching `main`, `backup/v2.0.1-baseline`, tag `v2.0.1`, or any backend API/lib/auth/MCP/schema files.
+
+Changes (UI presentation layer only):
+- `web/src/components/v2-operator-panels.tsx`:
+  - Added default-ON bidirectional auto-sync between Active Mandate pills and Payment Rail cards/dropdown (`handleMandateSelect`, `handleRailChange`, plus USDC creation auto-selecting `evm-erc20-base-sepolia`), with an unchecked-by-default `Allow mismatch (test 403 block)` toggle so operators can still intentionally verify backend `403 CURRENCY_MISMATCH`.
+  - Tightened `parseDecimalToMicroUnits()` to accept positive decimals up to 6 fractional places (including leading-dot `.5` and whole integers `1`) while rejecting empty/whitespace, trailing dots (`0.`), negatives, >6 decimals, scientific notation (`1e-6`), zero, and non-numeric strings.
+  - Upgraded the `Execute via Policy Firewall` amount field from raw micro-units to human-readable decimal input (`0.10` USDC / `0.01` CCD) with live atomic micro-unit preview (`= 100,000 microUSDC` + available mandate balance) and inline validation before submission.
+  - Added clickable `v2.0.1 Proof 0xe43a...3d6ad ↗` link to BaseScan in the Control Center header and displayed enriched `agentAddress` + `BaseScan ↗` link on the Base Sepolia rail card (using accessible `<div role="button">` to avoid invalid nested interactive HTML).
+  - Broadcasts `earmark:approvals-updated` (`{ pendingCount }`) whenever pending approvals change, and opens Tab 2 (`Step-Up Approvals`) on `#approvals` hash mount/`hashchange` or `earmark:open-firewall-tab` event.
+- `web/src/components/paypal-agent-console.tsx`:
+  - Replaced `"Agent checkout"` hero with `"Spending firewall for AI agents"`, 1-line v2 guardrail summary, and clickable `v2.0.1` BaseScan proof badge.
+  - Promoted `V2OperatorControlCenter` above `PurchasingChat` in `publicResearch` mode, keeping `PurchasingChat` and x402 research tools directly below under `"x402 Research & Agent Checkout"` so `/judge` and existing flows stay intact.
+  - Updated `EARMARK BALANCE`, right-rail `Policy checks` gas row (`Multi-rail gas policy` / `CCD_FREE / EVM_L2`), and `Private by design` card to retire legacy `"PayPal credentials"` / CCD-only copy.
+- `web/src/components/public-paypal-pages.tsx`:
+  - Updated sidebar navigation to `Firewall` (`/`), `Mandates` (`/mandates`), `Approvals` (`/#approvals` with live pending-count badge and `earmark:open-firewall-tab` jump), and `Activity` (`/activity`).
+  - Avoided unauthenticated `401` spam in `PublicPayPalNavigation` by listening to `earmark:approvals-updated` on `/` and gating off-home `/api/payments/approvals?status=PENDING` fetches behind `fetchConcordiumBalance().authenticated`.
+  - Retired `"Payment execution is disabled."` copy in `statusPages` (including `/security`).
+  - Fixed `ConcordiumActivityFeed` to format `eip155:` rows in `USDC` / `microUSDC` (`USDC Settlement`) instead of hardcoded `CCD` / `microCCD`, and updated `ConcordiumMandatesView` to resolve mandate currency from `/api/payments/mandates` and retire CCD-only labels.
+- `web/src/app/layout.tsx`, `web/src/app/page.tsx`, `web/src/app/opengraph-image.tsx`:
+  - Replaced `"Merchant research · Budget review · Payments disabled."`, `"Merchant research"` `<title>`, and `"Earmark PayPal"` / `"PayPal Sandbox integration in preparation."` with v2 Spend Control Firewall metadata and banners.
+- `HANDOFF-PAYPAL.md`: updated current project state and recorded this session.
+
+Checks and limitations:
+- `parseDecimalToMicroUnits` unit verification (inline Node 22 script extracted directly from `v2-operator-panels.tsx`): `14/14 PASS` (`"0.10"` -> `100000`, `"0.1"` -> `100000`, `"1"` -> `1000000`, `"10.000001"` -> `10000001`, `".5"` -> `500000`; `"0."`, `""`, `"   "`, `"0"`, `"0.000000"`, `"-1"`, `"0.1234567"`, `"1e-6"`, `"abc"` -> `null`).
+- Node 22 delimiter-balance check passed on all 6 modified `.tsx` files; Node 22 `stripTypeScriptTypes` passed on the pre-JSX TypeScript logic of `v2-operator-panels.tsx`, `paypal-agent-console.tsx`, and `public-paypal-pages.tsx` (note: Node 22 `stripTypeScriptTypes` does not parse JSX syntax itself).
+- `rg` verified zero leftover `"PayPal credentials"`, `"Earmark PayPal"`, `"Payments disabled"`, or `"Payment execution is disabled"` strings in active production UI files.
+- `git diff --stat` confirmed zero edits under `web/src/app/api/`, `web/src/lib/`, or `database/`.
+- `node_modules` is not installed in this VM, so `npm run typecheck --workspace @flint/web`, `npm test --workspace @flint/web`, and `npm run build --workspace @flint/web` were not executed locally and will be verified by the Vercel Preview build for `feat/v2.1-firewall-ux`.
+- Rollback safety preserved: `main` (`5cd26a6bd35091f55fc69bf3fe89c23adf2ad52f`), `backup/v2.0.1-baseline` (`5cd26a6bd35091f55fc69bf3fe89c23adf2ad52f`), and tag `v2.0.1` (`b71fd27299439e4b8df5463501126e5a20632408`) remain untouched.
