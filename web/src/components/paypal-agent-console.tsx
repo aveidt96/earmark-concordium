@@ -582,47 +582,27 @@ function PurchasingConversation({
                 }}
               >
                 {section === "firewall" ? (
-                  <>
-                    <a
-                      href="https://sepolia.basescan.org/tx/0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "6px",
-                        fontFamily: "var(--font-mono)",
-                        fontSize: "11px",
-                        fontWeight: 500,
-                        color: "#0b6b4f",
-                        background: "#ddf3ea",
-                        border: "1px solid #a8dfc8",
-                        borderRadius: "999px",
-                        padding: "3px 10px",
-                        textDecoration: "none",
-                      }}
-                    >
-                      <span>v2.0.1 Live Base Sepolia USDC Proof · 0xe43a...3d6ad ↗</span>
-                    </a>
-                    <Link
-                      href="/ai"
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "5px",
-                        fontSize: "11.5px",
-                        fontWeight: 500,
-                        color: "#11161c",
-                        background: "#fff",
-                        border: "1px solid #d5d8d0",
-                        borderRadius: "999px",
-                        padding: "3px 10px",
-                        textDecoration: "none",
-                      }}
-                    >
-                      <span>Open Earmark AI →</span>
-                    </Link>
-                  </>
+                  <a
+                    href="https://sepolia.basescan.org/tx/0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "11px",
+                      fontWeight: 500,
+                      color: "#0b6b4f",
+                      background: "#ddf3ea",
+                      border: "1px solid #a8dfc8",
+                      borderRadius: "999px",
+                      padding: "3px 10px",
+                      textDecoration: "none",
+                    }}
+                  >
+                    <span>v2.0.1 Live Base Sepolia USDC Proof · 0xe43a...3d6ad ↗</span>
+                  </a>
                 ) : (
                   <Link
                     href="/"
@@ -652,8 +632,10 @@ function PurchasingConversation({
             style={{
               display: "flex",
               alignItems: "center",
+              flexWrap: "wrap",
               gap: "10px",
-              flexShrink: 0,
+              maxWidth: "100%",
+              minWidth: 0,
               position: "relative",
             }}
           >
@@ -661,7 +643,7 @@ function PurchasingConversation({
               concordiumAgentId={agentIdDisplay}
               agentAddress={balance?.agentAddress}
               rails={audit?.rails}
-              className="concordium-cis-badge"
+              className="concordium-cis-badge max-w-full flex-wrap break-all"
             />
             <button
               type="button"

@@ -10687,3 +10687,31 @@ Checks and limitations:
 - Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` checks passed on `web/src/app/ai/page.tsx`, `web/src/components/paypal-agent-console.tsx`, `web/src/components/public-paypal-pages.tsx`, and `web/src/components/v2-operator-panels.tsx`.
 - `git diff --stat` confirmed zero edits under `web/src/app/api/`, `web/src/lib/payment-adapters/`, `web/src/lib/concordium-session.ts`, or `database/`.
 - `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `feat/v2.1-open-onboarding`.
+
+### 2026-12-22 — Remove redundant "Open Earmark AI" hero shortcut pill (`fix/v2.1-remove-ai-shortcut`)
+
+Request: Remove the redundant `"Open Earmark AI →"` shortcut pill from the Firewall hero strip while keeping the `Earmark AI` (`/ai`) sidebar navigation link, `v2.0.1` BaseScan proof badge, and CIS-8004 badge intact; save `backup/v2.1-phase2a-baseline` at `main` (`b67ea9f340eac3674774aba7ad15501e5d4b905a`).
+
+Changes:
+- `web/src/components/paypal-agent-console.tsx`: removed the `"Open Earmark AI →"` `<Link>` pill and wrapper fragment from the `section === "firewall"` hero strip (`Link` remains used on `/ai` for `← Spend Control Firewall`).
+- `HANDOFF-PAYPAL.md`: appended this dated note.
+
+Checks and limitations:
+- Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` check passed on `web/src/components/paypal-agent-console.tsx`.
+- `git diff --stat` confirmed only `web/src/components/paypal-agent-console.tsx` and `HANDOFF-PAYPAL.md` modified; zero backend/API/lib/schema changes.
+- Saved `backup/v2.1-phase2a-baseline` on `origin` at `b67ea9f340eac3674774aba7ad15501e5d4b905a`; `main`, earlier backup branches, and tag `v2.0.1` remain untouched.
+
+### 2026-12-22 — Hide locked Norway theme pill & wrap CIS-8004 badge on mobile (`fix/v2.1-remove-ai-shortcut`)
+
+Request: Stay on `fix/v2.1-remove-ai-shortcut` (`d019a896c4d95e28bf47a1a9849b385a83f07eeb`) to hide the rendered locked `"Norway"` theme selector pill while keeping `ThemeProvider` and `data-theme="norway"` intact, and prevent the `Verified by Concordium (CIS-8004)` badge from clipping off the right edge on narrow mobile viewports.
+
+Changes:
+- `web/src/components/theme-provider.tsx`: updated `ThemeSelector()` to return `null` so the locked `"Norway"` label is no longer rendered on mobile or desktop, while keeping `ThemeProvider`, `useTheme`, `LOCKED_THEME = "norway"`, and `data-theme="norway"` unchanged for callers (`public-paypal-pages.tsx`, `navigation.tsx`).
+- `web/src/components/paypal-agent-console.tsx`: updated `.concordium-header-actions` (`flexWrap: "wrap"`, `maxWidth: "100%"`, `minWidth: 0`, removing `flexShrink: 0`) and added `max-w-full flex-wrap break-all` to `<ConcordiumAgentBadge className="concordium-cis-badge ..." />` so the `Verified by Concordium (CIS-8004)` badge fits cleanly on narrow mobile viewports.
+- `HANDOFF-PAYPAL.md`: appended this dated note.
+
+Checks and limitations:
+- Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` checks passed on `web/src/components/theme-provider.tsx` and `web/src/components/paypal-agent-console.tsx`.
+- `git diff --stat` confirmed only `web/src/components/theme-provider.tsx`, `web/src/components/paypal-agent-console.tsx`, and `HANDOFF-PAYPAL.md` modified; zero CSS, API, lib, or DB changes.
+- `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `fix/v2.1-remove-ai-shortcut`.
+
