@@ -632,8 +632,10 @@ function PurchasingConversation({
             style={{
               display: "flex",
               alignItems: "center",
+              flexWrap: "wrap",
               gap: "10px",
-              flexShrink: 0,
+              maxWidth: "100%",
+              minWidth: 0,
               position: "relative",
             }}
           >
@@ -641,7 +643,7 @@ function PurchasingConversation({
               concordiumAgentId={agentIdDisplay}
               agentAddress={balance?.agentAddress}
               rails={audit?.rails}
-              className="concordium-cis-badge"
+              className="concordium-cis-badge max-w-full flex-wrap break-all"
             />
             <button
               type="button"

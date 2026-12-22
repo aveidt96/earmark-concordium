@@ -37,25 +37,5 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 }
 
 export function ThemeSelector() {
-  return (
-    <span
-      className="theme-selector"
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        width: "100%",
-        minHeight: "38px",
-        padding: "8px 12px",
-        borderRadius: "12px",
-        background: "#fff",
-        border: "1px solid #e4e6e0",
-        fontSize: "13.5px",
-        fontWeight: 500,
-        color: "#11161c",
-      }}
-    >
-      Norway
-    </span>
-  );
+  return null;
 }
