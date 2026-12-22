@@ -4,6 +4,7 @@ export interface ConcordiumBalanceSnapshot {
   ok: boolean;
   authenticated?: boolean;
   isJudgeSandbox?: boolean;
+  walletType?: "evm" | "concordium" | "judge" | null;
   ownerAddress?: string | null;
   concordiumAgentId: string;
   agentAddress: string;

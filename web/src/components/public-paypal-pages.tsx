@@ -11,6 +11,11 @@ import {
   logoutConcordiumSession,
 } from "../lib/concordium-wallet";
 import {
+  authenticateEvmWallet,
+  isEvmWalletAddress,
+  shortEvmAddress,
+} from "../lib/evm-wallet";
+import {
   ConcordiumAgentBadge,
   ConcordiumPolicyReceiptStrip,
   shortConcordium,
@@ -406,6 +411,7 @@ export function ConcordiumActivityFeed({
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletNote, setWalletNote] = useState("");
   const isJudgeMode = walletAddress === "judge-sandbox";
+  const isEvmMode = isEvmWalletAddress(walletAddress);
 
   useEffect(() => {
     setWalletAddress(authenticatedOwnerAddress);
@@ -422,6 +428,22 @@ export function ConcordiumActivityFeed({
       }
       if (!res.authenticated || !res.account) {
         setWalletNote(res.error || "Wallet sign-in declined.");
+        return;
+      }
+      setWalletAddress(res.account);
+      router.refresh();
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  async function handleConnectEvmWallet() {
+    setWalletBusy(true);
+    setWalletNote("");
+    try {
+      const res = await authenticateEvmWallet();
+      if (!res.authenticated || !res.account) {
+        setWalletNote(res.error || "EVM wallet sign-in declined.");
         return;
       }
       setWalletAddress(res.account);
@@ -510,10 +532,29 @@ export function ConcordiumActivityFeed({
                   display: "inline-block",
                 }}
               />
+              {isEvmMode && (
+                <span
+                  style={{
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "10.5px",
+                    fontWeight: 600,
+                    background: "#eef4ff",
+                    color: "#1d4ed8",
+                    border: "1px solid #bfdbfe",
+                    borderRadius: "999px",
+                    padding: "1px 6px",
+                    lineHeight: 1.4,
+                  }}
+                >
+                  EVM
+                </span>
+              )}
               <span style={{ fontFamily: "var(--font-mono)", fontSize: "12px" }}>
                 {isJudgeMode
                   ? "Judge Sandbox"
-                  : shortConcordium(walletAddress, 6, 4)}
+                  : isEvmMode
+                    ? shortEvmAddress(walletAddress)
+                    : shortConcordium(walletAddress, 6, 4)}
               </span>
             </span>
           ) : null}
@@ -553,8 +594,8 @@ export function ConcordiumActivityFeed({
         >
           <div style={{ minWidth: 0 }}>
             <p style={{ margin: 0, fontSize: "14px", color: "#11161c" }}>
-              Connect your Concordium Wallet to view personal Earmark funding
-              and defunding history.
+              Connect an EVM Wallet (SIWE) or Concordium Wallet to view your
+              personal vault activity.
             </p>
             {walletNote && (
               <p
@@ -568,25 +609,46 @@ export function ConcordiumActivityFeed({
               </p>
             )}
           </div>
-          <button
-            type="button"
-            disabled={walletBusy}
-            onClick={() => void handleConnectWallet()}
-            style={{
-              background: "#0d131a",
-              color: "#fff",
-              border: "1px solid #0d131a",
-              borderRadius: "12px",
-              padding: "9px 16px",
-              fontSize: "13.5px",
-              fontWeight: 500,
-              cursor: walletBusy ? "not-allowed" : "pointer",
-              opacity: walletBusy ? 0.65 : 1,
-              whiteSpace: "nowrap",
-            }}
-          >
-            {walletBusy ? "Connecting…" : "Connect Wallet"}
-          </button>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+            <button
+              type="button"
+              disabled={walletBusy}
+              onClick={() => void handleConnectEvmWallet()}
+              style={{
+                background: "#0d131a",
+                color: "#fff",
+                border: "1px solid #0d131a",
+                borderRadius: "12px",
+                padding: "9px 14px",
+                fontSize: "13px",
+                fontWeight: 500,
+                cursor: walletBusy ? "not-allowed" : "pointer",
+                opacity: walletBusy ? 0.65 : 1,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {walletBusy ? "Connecting…" : "Connect EVM Wallet (SIWE)"}
+            </button>
+            <button
+              type="button"
+              disabled={walletBusy}
+              onClick={() => void handleConnectWallet()}
+              style={{
+                background: "#fff",
+                color: "#11161c",
+                border: "1px solid #d5d8d0",
+                borderRadius: "12px",
+                padding: "9px 14px",
+                fontSize: "13px",
+                fontWeight: 500,
+                cursor: walletBusy ? "not-allowed" : "pointer",
+                opacity: walletBusy ? 0.65 : 1,
+                whiteSpace: "nowrap",
+              }}
+            >
+              Connect Concordium Wallet
+            </button>
+          </div>
         </section>
       )}
 
@@ -924,6 +986,8 @@ export function ConcordiumMandatesView({
     };
   }, [authenticatedOwnerAddress]);
 
+  const isEvmMode = isEvmWalletAddress(walletAddress);
+
   async function handleConnectWallet() {
     setWalletBusy(true);
     setWalletNote("");
@@ -942,6 +1006,23 @@ export function ConcordiumMandatesView({
       if (snap?.userBalanceMicroCcd) {
         setWalletBalanceMicro(snap.userBalanceMicroCcd);
       }
+      router.refresh();
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  async function handleConnectEvmWallet() {
+    setWalletBusy(true);
+    setWalletNote("");
+    try {
+      const res = await authenticateEvmWallet();
+      if (!res.authenticated || !res.account) {
+        setWalletNote(res.error || "EVM wallet sign-in declined.");
+        return;
+      }
+      setWalletAddress(res.account);
+      setWalletBalanceMicro(null);
       router.refresh();
     } finally {
       setWalletBusy(false);
@@ -1029,7 +1110,7 @@ export function ConcordiumMandatesView({
               if (walletAddress) {
                 void handleDisconnectWallet();
               } else {
-                void handleConnectWallet();
+                void handleConnectEvmWallet();
               }
             }}
             title={
@@ -1037,7 +1118,7 @@ export function ConcordiumMandatesView({
                 ? "Click to exit Judge Sandbox"
                 : walletAddress
                   ? "Click to disconnect wallet"
-                  : "Connect Concordium Wallet"
+                  : "Connect EVM Wallet (SIWE)"
             }
             style={{
               display: "inline-flex",
@@ -1080,11 +1161,29 @@ export function ConcordiumMandatesView({
                     display: "inline-block",
                   }}
                 />
-                <span>
-                  {walletBalanceMicro
-                    ? formatCcdFromMicro(walletBalanceMicro)
-                    : "Connected"}
-                </span>
+                {isEvmMode ? (
+                  <span
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "10.5px",
+                      fontWeight: 600,
+                      background: "#eef4ff",
+                      color: "#1d4ed8",
+                      border: "1px solid #bfdbfe",
+                      borderRadius: "999px",
+                      padding: "1px 6px",
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    EVM
+                  </span>
+                ) : (
+                  <span>
+                    {walletBalanceMicro
+                      ? formatCcdFromMicro(walletBalanceMicro)
+                      : "Connected"}
+                  </span>
+                )}
                 <span
                   style={{
                     fontFamily: "var(--font-mono)",
@@ -1092,7 +1191,9 @@ export function ConcordiumMandatesView({
                     color: "#5b6470",
                   }}
                 >
-                  · {shortConcordium(walletAddress, 6, 4)}
+                  {isEvmMode
+                    ? shortEvmAddress(walletAddress)
+                    : `· ${shortConcordium(walletAddress, 6, 4)}`}
                 </span>
               </>
             ) : (
@@ -1127,7 +1228,7 @@ export function ConcordiumMandatesView({
             }}
           >
             <h2 style={{ margin: 0, fontSize: "18px", color: "#11161c" }}>
-              Connect Concordium Wallet to unlock your vault
+              Connect your wallet to unlock your vault
             </h2>
             <span
               style={{
@@ -1145,19 +1246,20 @@ export function ConcordiumMandatesView({
             </span>
           </div>
           <p style={{ margin: 0, fontSize: "14px", color: "#5b6470" }}>
-            Connect and sign with your Concordium Wallet to view or manage your
-            personal spending mandate and Earmark balance.
+            Sign in with an EVM wallet (MetaMask / Rabby / Base via EIP-4361
+            SIWE) or Concordium Wallet to view and manage your spending
+            mandates.
           </p>
           {walletNote && (
             <p style={{ margin: 0, fontSize: "12.5px", color: "#B3261E" }}>
               {walletNote}
             </p>
           )}
-          <div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
             <button
               type="button"
               disabled={walletBusy}
-              onClick={() => void handleConnectWallet()}
+              onClick={() => void handleConnectEvmWallet()}
               style={{
                 background: "#0d131a",
                 color: "#fff",
@@ -1170,7 +1272,25 @@ export function ConcordiumMandatesView({
                 opacity: walletBusy ? 0.65 : 1,
               }}
             >
-              {walletBusy ? "Signing in…" : "Connect Wallet"}
+              {walletBusy ? "Signing in…" : "Connect EVM Wallet (SIWE)"}
+            </button>
+            <button
+              type="button"
+              disabled={walletBusy}
+              onClick={() => void handleConnectWallet()}
+              style={{
+                background: "#fff",
+                color: "#11161c",
+                border: "1px solid #d5d8d0",
+                borderRadius: "12px",
+                padding: "10px 18px",
+                fontSize: "14px",
+                fontWeight: 500,
+                cursor: walletBusy ? "not-allowed" : "pointer",
+                opacity: walletBusy ? 0.65 : 1,
+              }}
+            >
+              Connect Concordium Wallet
             </button>
           </div>
         </section>
