@@ -10736,4 +10736,24 @@ Checks and limitations:
 - Confirmed zero diff under `web/src/app/api/auth/challenge/`, `web/src/app/api/auth/verify/`, and `database/`.
 - `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `feat/v2.1-evm-siwe`.
 
+### 2026-12-22 — PR 2C: One-Command MCP Quickstart & Scoped 24h `mcp-agent` Token (`feat/v2.1-mcp-quickstart`)
+
+Request: Save `backup/v2.1-pre-mcp-baseline` at `main` (`12ea6184046415dd6b5464a7bb315aca9ccf3828`) and implement PR 2C on `feat/v2.1-mcp-quickstart` with zero DB changes and zero new dependencies, keeping `main`, earlier backup branches, tag `v2.0.1`, `database/`, and existing Concordium/EVM auth routes untouched.
+
+Changes:
+- `web/src/lib/concordium-session.ts`: added `SessionScope` (`"operator" | "mcp-agent"`), `SessionTokenClaims`, `MCP_AGENT_MAX_TTL_SECONDS` (`86_400` / 24h), optional `{ scope, ttlSeconds }` on `createSessionToken` (default `"operator"`, capped at 24h for `"mcp-agent"` and 7d for `"operator"`), `verifySessionTokenClaims(token, nowMs)` (backward-compatible default `"operator"` for pre-2C tokens, fail-closed on invalid scopes/expiry), and `getAuthenticatedSessionClaims()`. Kept `verifySessionToken` and `getAuthenticatedOwnerAddress` backward compatible.
+- `web/src/lib/payment-adapters/approvals.ts`: added `resolveOperatorSessionClaims(request)` returning `{ ownerAddress, scope, authMethod }` (treating `EARMARK_MCP_API_KEY` as `"mcp-agent"`), keeping `resolveOperatorOwnerAddress(request)` backward compatible.
+- `web/src/app/api/payments/approvals/[id]/approve/route.ts` & `reject/route.ts`: switched to `resolveOperatorSessionClaims(request)` and explicitly rejected `scope === "mcp-agent"` tokens with HTTP `403` (`MCP_TOKEN_CANNOT_APPROVE`) so agents cannot self-approve or reject Step-Up requests.
+- Added `web/src/app/api/auth/mcp-token/route.ts`: `POST` route enforcing same-origin `Origin`/`Referer` check (`resolveExpectedSiweOrigin` + `isSameOriginRequest`) and active `earmark_session` cookie with `scope === "operator"` (Bearer tokens cannot mint new tokens), issuing a 24h `mcp-agent` token (`{ ok, token, scope: "mcp-agent", expiresAt, readOnlySandbox }`, `Cache-Control: no-store`).
+- `web/src/components/v2-operator-panels.tsx`: upgraded Tab 3 (`Connect Agent (MCP)`) with opt-in **Generate 24h MCP Token** (React memory only, masked by default with `Show`/`Copy`, `/judge` read-only warning, explicit `403 MCP_TOKEN_CANNOT_APPROVE` notice, auto-cleared on sign-out/demo mode) and 3 copy-paste quickstart sub-tabs (**Claude Code**, **Cursor / JSON**, **curl Smoke Test** zero-auth).
+- `HANDOFF-PAYPAL.md`: appended this dated entry.
+
+Checks and limitations:
+- Saved `backup/v2.1-pre-mcp-baseline` on `origin` at `12ea6184046415dd6b5464a7bb315aca9ccf3828`.
+- Node 22 `stripTypeScriptTypes` + delimiter checks passed across all modified/added `.ts` and `.tsx` files; confirmed zero `localStorage`/`sessionStorage` usage in `v2-operator-panels.tsx`.
+- Node 22 unit tests verified `createSessionToken` / `verifySessionTokenClaims` (default `"operator"` scope, `"mcp-agent"` scope, 24h TTL cap for `"mcp-agent"`, legacy token without `scope` field defaulting to `"operator"`, tampered signature fail, expired token fail, unknown scope fail).
+- Confirmed zero diff under `database/`, `web/src/app/api/auth/challenge/`, `web/src/app/api/auth/verify/`, and `web/src/app/api/auth/evm/`.
+- `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `feat/v2.1-mcp-quickstart`.
+
+
 

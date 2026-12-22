@@ -371,16 +371,47 @@ export async function consumeAuthNonce(
   return Boolean(res.rows[0]?.nonce);
 }
 
-export function createSessionToken(ownerAddress: string): string {
+export type SessionScope = "operator" | "mcp-agent";
+
+export interface SessionTokenClaims {
+  ownerAddress: string;
+  scope: SessionScope;
+  exp: number;
+}
+
+export const MCP_AGENT_MAX_TTL_SECONDS = 86_400; // 24 hours
+
+export function createSessionToken(
+  ownerAddress: string,
+  options?: { scope?: SessionScope; ttlSeconds?: number },
+): string {
   const normalized = normalizeSessionOwner(ownerAddress);
   if (!normalized) {
     throw new Error("INVALID_SESSION_OWNER");
   }
+  const scope: SessionScope = options?.scope ?? "operator";
+  if (scope !== "operator" && scope !== "mcp-agent") {
+    throw new Error("INVALID_SESSION_SCOPE");
+  }
+  const maxTtlSeconds =
+    scope === "mcp-agent" ? MCP_AGENT_MAX_TTL_SECONDS : SESSION_TTL_SECONDS;
+  let ttlSeconds = maxTtlSeconds;
+  if (options?.ttlSeconds !== undefined) {
+    if (
+      typeof options.ttlSeconds !== "number" ||
+      !Number.isFinite(options.ttlSeconds) ||
+      options.ttlSeconds <= 0
+    ) {
+      throw new Error("INVALID_SESSION_TTL");
+    }
+    ttlSeconds = Math.min(maxTtlSeconds, Math.max(1, Math.floor(options.ttlSeconds)));
+  }
   const now = Date.now();
   const payload = {
     ownerAddress: normalized,
+    scope,
     iat: now,
-    exp: now + SESSION_TTL_SECONDS * 1000,
+    exp: now + ttlSeconds * 1000,
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString(
     "base64url",
@@ -388,32 +419,61 @@ export function createSessionToken(ownerAddress: string): string {
   return `${payloadB64}.${signPayload(payloadB64, "session")}`;
 }
 
-export function verifySessionToken(
+export function verifySessionTokenClaims(
   token: string | undefined | null,
-): string | null {
+  nowMs = Date.now(),
+): SessionTokenClaims | null {
   const payload = verifySignedToken<{
     ownerAddress?: string;
+    scope?: unknown;
     exp?: number;
   }>(token, "session");
   if (
     !payload ||
     typeof payload.ownerAddress !== "string" ||
     typeof payload.exp !== "number" ||
-    Date.now() > payload.exp
+    !Number.isFinite(payload.exp) ||
+    nowMs > payload.exp
   ) {
     return null;
   }
-  return normalizeSessionOwner(payload.ownerAddress);
+  const normalized = normalizeSessionOwner(payload.ownerAddress);
+  if (!normalized) return null;
+
+  let scope: SessionScope = "operator";
+  if (payload.scope !== undefined) {
+    if (payload.scope !== "operator" && payload.scope !== "mcp-agent") {
+      return null;
+    }
+    scope = payload.scope;
+  }
+
+  return {
+    ownerAddress: normalized,
+    scope,
+    exp: payload.exp,
+  };
 }
 
-export async function getAuthenticatedOwnerAddress(): Promise<string | null> {
+export function verifySessionToken(
+  token: string | undefined | null,
+): string | null {
+  return verifySessionTokenClaims(token)?.ownerAddress ?? null;
+}
+
+export async function getAuthenticatedSessionClaims(): Promise<SessionTokenClaims | null> {
   try {
     const store = await cookies();
     const token = store.get(SESSION_COOKIE_NAME)?.value;
-    return verifySessionToken(token);
+    return verifySessionTokenClaims(token);
   } catch {
     return null;
   }
+}
+
+export async function getAuthenticatedOwnerAddress(): Promise<string | null> {
+  const claims = await getAuthenticatedSessionClaims();
+  return claims?.ownerAddress ?? null;
 }
 
 export function sessionCookieOptions(maxAge = SESSION_TTL_SECONDS) {
