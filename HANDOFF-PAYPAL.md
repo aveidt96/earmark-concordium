@@ -10687,3 +10687,16 @@ Checks and limitations:
 - Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` checks passed on `web/src/app/ai/page.tsx`, `web/src/components/paypal-agent-console.tsx`, `web/src/components/public-paypal-pages.tsx`, and `web/src/components/v2-operator-panels.tsx`.
 - `git diff --stat` confirmed zero edits under `web/src/app/api/`, `web/src/lib/payment-adapters/`, `web/src/lib/concordium-session.ts`, or `database/`.
 - `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `feat/v2.1-open-onboarding`.
+
+### 2026-12-22 — Remove redundant "Open Earmark AI" hero shortcut pill (`fix/v2.1-remove-ai-shortcut`)
+
+Request: Remove the redundant `"Open Earmark AI →"` shortcut pill from the Firewall hero strip while keeping the `Earmark AI` (`/ai`) sidebar navigation link, `v2.0.1` BaseScan proof badge, and CIS-8004 badge intact; save `backup/v2.1-phase2a-baseline` at `main` (`b67ea9f340eac3674774aba7ad15501e5d4b905a`).
+
+Changes:
+- `web/src/components/paypal-agent-console.tsx`: removed the `"Open Earmark AI →"` `<Link>` pill and wrapper fragment from the `section === "firewall"` hero strip (`Link` remains used on `/ai` for `← Spend Control Firewall`).
+- `HANDOFF-PAYPAL.md`: appended this dated note.
+
+Checks and limitations:
+- Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` check passed on `web/src/components/paypal-agent-console.tsx`.
+- `git diff --stat` confirmed only `web/src/components/paypal-agent-console.tsx` and `HANDOFF-PAYPAL.md` modified; zero backend/API/lib/schema changes.
+- Saved `backup/v2.1-phase2a-baseline` on `origin` at `b67ea9f340eac3674774aba7ad15501e5d4b905a`; `main`, earlier backup branches, and tag `v2.0.1` remain untouched.
