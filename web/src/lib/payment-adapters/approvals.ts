@@ -2,9 +2,10 @@ import "server-only";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import pg from "pg";
 import {
-  getAuthenticatedOwnerAddress,
+  getAuthenticatedSessionClaims,
   JUDGE_SANDBOX_OWNER,
-  verifySessionToken,
+  verifySessionTokenClaims,
+  type SessionScope,
 } from "../concordium-session";
 
 export const DEFAULT_APPROVAL_TTL_MS = 15 * 60 * 1000;
@@ -266,11 +267,23 @@ function safeEqualStrings(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
-export async function resolveOperatorOwnerAddress(
+export interface OperatorSessionClaims {
+  ownerAddress: string;
+  scope: SessionScope;
+  authMethod: "cookie" | "bearer-session" | "api-key";
+}
+
+export async function resolveOperatorSessionClaims(
   request: Request,
-): Promise<string | null> {
-  const cookieOwner = await getAuthenticatedOwnerAddress();
-  if (cookieOwner) return cookieOwner;
+): Promise<OperatorSessionClaims | null> {
+  const cookieClaims = await getAuthenticatedSessionClaims();
+  if (cookieClaims) {
+    return {
+      ownerAddress: cookieClaims.ownerAddress,
+      scope: cookieClaims.scope,
+      authMethod: "cookie",
+    };
+  }
 
   const authHeader = request.headers.get("authorization")?.trim() ?? "";
   if (!/^Bearer\s+/i.test(authHeader)) {
@@ -279,13 +292,31 @@ export async function resolveOperatorOwnerAddress(
   const token = authHeader.replace(/^Bearer\s+/i, "").trim();
   if (!token) return null;
 
-  const sessionOwner = verifySessionToken(token);
-  if (sessionOwner) return sessionOwner;
+  const sessionClaims = verifySessionTokenClaims(token);
+  if (sessionClaims) {
+    return {
+      ownerAddress: sessionClaims.ownerAddress,
+      scope: sessionClaims.scope,
+      authMethod: "bearer-session",
+    };
+  }
 
   const configuredApiKey = process.env.EARMARK_MCP_API_KEY?.trim();
   if (configuredApiKey && safeEqualStrings(token, configuredApiKey)) {
-    return process.env.EARMARK_MCP_OWNER_ADDRESS?.trim() || JUDGE_SANDBOX_OWNER;
+    return {
+      ownerAddress:
+        process.env.EARMARK_MCP_OWNER_ADDRESS?.trim() || JUDGE_SANDBOX_OWNER,
+      scope: "mcp-agent",
+      authMethod: "api-key",
+    };
   }
 
   return null;
+}
+
+export async function resolveOperatorOwnerAddress(
+  request: Request,
+): Promise<string | null> {
+  const claims = await resolveOperatorSessionClaims(request);
+  return claims?.ownerAddress ?? null;
 }

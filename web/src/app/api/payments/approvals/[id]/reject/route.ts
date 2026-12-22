@@ -7,7 +7,7 @@ import { isJudgeSandbox } from "../../../../../../lib/concordium-session";
 import { POLICY_VERSION } from "../../../../../../lib/concordium-settle-engine";
 import {
   ensureApprovalsTable,
-  resolveOperatorOwnerAddress,
+  resolveOperatorSessionClaims,
 } from "../../../../../../lib/payment-adapters/approvals";
 
 export const runtime = "nodejs";
@@ -20,13 +20,27 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const ownerAddress = await resolveOperatorOwnerAddress(request);
-  if (!ownerAddress) {
+  const session = await resolveOperatorSessionClaims(request);
+  if (!session) {
     return Response.json(
       { error: "UNAUTHORIZED", policyVersion: POLICY_VERSION },
       { status: 401, headers: { "Cache-Control": "no-store" } },
     );
   }
+
+  if (session.scope === "mcp-agent") {
+    return Response.json(
+      {
+        error: "MCP_TOKEN_CANNOT_APPROVE",
+        detail:
+          "Scoped mcp-agent tokens cannot reject Step-Up payment requests. Sign in as a human operator.",
+        policyVersion: POLICY_VERSION,
+      },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const ownerAddress = session.ownerAddress;
 
   if (
     isJudgeSandbox(ownerAddress) &&

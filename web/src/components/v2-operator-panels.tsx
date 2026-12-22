@@ -267,10 +267,22 @@ export function V2OperatorControlCenter({
     Record<string, { tone: "ok" | "error"; text: string }>
   >({});
 
-  // Tab 3: MCP Manifest & Copy Config
+  // Tab 3: MCP Manifest, Quickstart Snippets & Scoped 24h Token (React memory only)
   const [mcpManifest, setMcpManifest] = useState<McpManifest | null>(null);
   const [mcpLoading, setMcpLoading] = useState(true);
   const [origin, setOrigin] = useState("https://earmark-concordium.vercel.app");
+  const [mcpSnippetTab, setMcpSnippetTab] = useState<
+    "claude" | "cursor" | "curl"
+  >("claude");
+  const [mcpTokenData, setMcpTokenData] = useState<{
+    token: string;
+    expiresAt: string;
+    readOnlySandbox: boolean;
+  } | null>(null);
+  const [mcpTokenVisible, setMcpTokenVisible] = useState(false);
+  const [mcpTokenBusy, setMcpTokenBusy] = useState(false);
+  const [mcpTokenError, setMcpTokenError] = useState<string | null>(null);
+  const [copiedToken, setCopiedToken] = useState(false);
   const [copiedConfig, setCopiedConfig] = useState(false);
 
   const refreshMandates = useCallback(
@@ -1058,26 +1070,117 @@ export function V2OperatorControlCenter({
     }
   }
 
+  useEffect(() => {
+    if (!authenticated || demoMode) {
+      setMcpTokenData(null);
+      setMcpTokenVisible(false);
+      setMcpTokenError(null);
+    }
+  }, [authenticated, demoMode]);
+
   const mcpEndpointUrl = `${origin}${mcpManifest?.endpoint || "/api/mcp"}`;
-  const mcpConfigSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        earmark: {
-          type: "http",
-          url: mcpEndpointUrl,
-          headers: {
-            Authorization: "Bearer <YOUR_EARMARK_TOKEN>",
+  const activeMcpToken = mcpTokenData?.token ?? null;
+  const maskedMcpToken = activeMcpToken
+    ? `${activeMcpToken.slice(0, 8)}••••••••••••${activeMcpToken.slice(-6)}`
+    : null;
+  const tokenForCopy = activeMcpToken ?? "<YOUR_MCP_TOKEN>";
+  const tokenForDisplay = activeMcpToken
+    ? mcpTokenVisible
+      ? activeMcpToken
+      : maskedMcpToken || "<YOUR_MCP_TOKEN>"
+    : "<YOUR_MCP_TOKEN>";
+
+  const buildClaudeSnippet = (tok: string) =>
+    `claude mcp add --transport http earmark ${mcpEndpointUrl} --header "Authorization: Bearer ${tok}"`;
+
+  const buildCursorSnippet = (tok: string) =>
+    JSON.stringify(
+      {
+        mcpServers: {
+          earmark: {
+            type: "http",
+            url: mcpEndpointUrl,
+            headers: {
+              Authorization: `Bearer ${tok}`,
+            },
           },
         },
       },
-    },
-    null,
-    2,
-  );
+      null,
+      2,
+    );
+
+  const curlSmokeSnippet = [
+    `curl -sS -X POST ${mcpEndpointUrl} \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"earmark_list_rails","arguments":{}}}'`,
+  ].join("\n");
+
+  const activeSnippetDisplay =
+    mcpSnippetTab === "claude"
+      ? buildClaudeSnippet(tokenForDisplay)
+      : mcpSnippetTab === "cursor"
+        ? buildCursorSnippet(tokenForDisplay)
+        : curlSmokeSnippet;
+
+  const activeSnippetCopy =
+    mcpSnippetTab === "claude"
+      ? buildClaudeSnippet(tokenForCopy)
+      : mcpSnippetTab === "cursor"
+        ? buildCursorSnippet(tokenForCopy)
+        : curlSmokeSnippet;
+
+  async function handleGenerateMcpToken() {
+    if (!authenticated || demoMode || mcpTokenBusy) return;
+    setMcpTokenBusy(true);
+    setMcpTokenError(null);
+    try {
+      const res = await fetch("/api/auth/mcp-token", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+      });
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        token?: string;
+        expiresAt?: string;
+        readOnlySandbox?: boolean;
+        error?: string;
+        detail?: string;
+      } | null;
+      if (!res.ok || !body?.token || !body.expiresAt) {
+        setMcpTokenError(
+          body?.detail || body?.error || "Unable to mint 24h MCP token.",
+        );
+        return;
+      }
+      setMcpTokenData({
+        token: body.token,
+        expiresAt: body.expiresAt,
+        readOnlySandbox: Boolean(body.readOnlySandbox),
+      });
+      setMcpTokenVisible(false);
+    } catch {
+      setMcpTokenError("Network error while generating MCP token.");
+    } finally {
+      setMcpTokenBusy(false);
+    }
+  }
+
+  async function handleCopyMcpToken() {
+    if (!activeMcpToken) return;
+    try {
+      await navigator.clipboard.writeText(activeMcpToken);
+      setCopiedToken(true);
+      setTimeout(() => setCopiedToken(false), 2000);
+    } catch {
+      setCopiedToken(false);
+    }
+  }
 
   async function handleCopyMcpConfig() {
     try {
-      await navigator.clipboard.writeText(mcpConfigSnippet);
+      await navigator.clipboard.writeText(activeSnippetCopy);
       setCopiedConfig(true);
       setTimeout(() => setCopiedConfig(false), 2000);
     } catch {
@@ -2893,6 +2996,301 @@ export function V2OperatorControlCenter({
                 </div>
               </div>
 
+              {/* SCOPED 24H MCP-AGENT TOKEN GENERATOR (REACT MEMORY ONLY) */}
+              <div
+                style={{
+                  padding: "12px 14px",
+                  borderRadius: "12px",
+                  border: "1px solid #e4e6e0",
+                  background: "#fff",
+                  display: "grid",
+                  gap: "10px",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "8px",
+                  }}
+                >
+                  <div style={{ display: "grid", gap: "2px" }}>
+                    <strong style={{ fontSize: "12.5px", color: "#11161c" }}>
+                      Scoped 24h Agent Token (<code>mcp-agent</code>)
+                    </strong>
+                    <span style={{ fontSize: "11.5px", color: "#5b6470" }}>
+                      Kept in browser memory only (never stored in{" "}
+                      <code>localStorage</code>). Cannot approve or reject
+                      Step-Up requests (<code>403 MCP_TOKEN_CANNOT_APPROVE</code>
+                      ).
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!authenticated || demoMode || mcpTokenBusy}
+                    onClick={() => void handleGenerateMcpToken()}
+                    style={{
+                      background:
+                        !authenticated || demoMode ? "#f3f4f1" : "#0d131a",
+                      color: !authenticated || demoMode ? "#5b6470" : "#fff",
+                      border:
+                        !authenticated || demoMode
+                          ? "1px solid #d5d8d0"
+                          : "1px solid #0d131a",
+                      borderRadius: "8px",
+                      padding: "6px 12px",
+                      fontSize: "12px",
+                      fontWeight: 500,
+                      cursor:
+                        !authenticated || demoMode || mcpTokenBusy
+                          ? "not-allowed"
+                          : "pointer",
+                      opacity:
+                        !authenticated || demoMode || mcpTokenBusy ? 0.65 : 1,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {mcpTokenBusy
+                      ? "Generating…"
+                      : mcpTokenData
+                        ? "Regenerate 24h MCP Token"
+                        : "Generate 24h MCP Token"}
+                  </button>
+                </div>
+
+                {!authenticated && !demoMode && (
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: "11.5px",
+                      color: "#5b6470",
+                    }}
+                  >
+                    Sign in with an EVM wallet (SIWE), Concordium Wallet, or{" "}
+                    <code>/judge</code> to mint a 24h Bearer token. The{" "}
+                    <strong>curl Smoke Test</strong> tab below works immediately
+                    with zero authentication.
+                  </p>
+                )}
+
+                {mcpTokenError && (
+                  <p
+                    role="alert"
+                    style={{
+                      margin: 0,
+                      fontSize: "11.5px",
+                      color: "#b3261e",
+                    }}
+                  >
+                    {mcpTokenError}
+                  </p>
+                )}
+
+                {mcpTokenData && (
+                  <div style={{ display: "grid", gap: "8px" }}>
+                    {mcpTokenData.readOnlySandbox && (
+                      <div
+                        role="status"
+                        style={{
+                          padding: "8px 10px",
+                          borderRadius: "8px",
+                          border: "1px solid #e6c68a",
+                          background: "#fff9ec",
+                          color: "#7a4e0c",
+                          fontSize: "11.5px",
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        <strong>Read-only /judge sandbox token:</strong>{" "}
+                        Generated from <code>judge-sandbox</code>. Read tools
+                        work, and write mutations remain sandbox-restricted.
+                      </div>
+                    )}
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "8px",
+                        padding: "8px 10px",
+                        borderRadius: "8px",
+                        border: "1px solid #e4e6e0",
+                        background: "#f9f9f7",
+                      }}
+                    >
+                      <code
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "11.5px",
+                          color: "#11161c",
+                          flex: "1 1 200px",
+                          minWidth: 0,
+                          wordBreak: "break-all",
+                        }}
+                      >
+                        {mcpTokenVisible ? mcpTokenData.token : maskedMcpToken}
+                      </code>
+                      <div style={{ display: "inline-flex", gap: "6px" }}>
+                        <button
+                          type="button"
+                          onClick={() => setMcpTokenVisible((v) => !v)}
+                          style={{
+                            background: "#fff",
+                            color: "#11161c",
+                            border: "1px solid #d5d8d0",
+                            borderRadius: "6px",
+                            padding: "4px 9px",
+                            fontSize: "11.5px",
+                            fontWeight: 500,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {mcpTokenVisible ? "Hide" : "Show"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyMcpToken()}
+                          style={{
+                            background: "#0d131a",
+                            color: "#fff",
+                            border: "1px solid #0d131a",
+                            borderRadius: "6px",
+                            padding: "4px 9px",
+                            fontSize: "11.5px",
+                            fontWeight: 500,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {copiedToken ? "Copied!" : "Copy"}
+                        </button>
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "11px",
+                        color: "#5b6470",
+                      }}
+                    >
+                      Scope: mcp-agent · Expires{" "}
+                      {new Date(mcpTokenData.expiresAt).toLocaleString()} ·
+                      Auto-injected into copy snippets below
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* QUICKSTART COPY-PASTE SUB-TABS */}
+              <div style={{ display: "grid", gap: "8px" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "8px",
+                  }}
+                >
+                  <div
+                    role="tablist"
+                    aria-label="MCP Quickstart Snippets"
+                    style={{
+                      display: "inline-flex",
+                      flexWrap: "wrap",
+                      gap: "6px",
+                    }}
+                  >
+                    {(
+                      [
+                        ["claude", "Claude Code"],
+                        ["cursor", "Cursor / JSON"],
+                        ["curl", "curl Smoke Test"],
+                      ] as const
+                    ).map(([id, label]) => {
+                      const active = mcpSnippetTab === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => {
+                            setMcpSnippetTab(id);
+                            setCopiedConfig(false);
+                          }}
+                          style={{
+                            background: active ? "#0d131a" : "#f3f4f1",
+                            color: active ? "#fff" : "#11161c",
+                            border: active
+                              ? "1px solid #0d131a"
+                              : "1px solid #e4e6e0",
+                            borderRadius: "8px",
+                            padding: "5px 10px",
+                            fontSize: "11.5px",
+                            fontWeight: 500,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyMcpConfig()}
+                    style={{
+                      background: "#0d131a",
+                      color: "#fff",
+                      border: "1px solid #0d131a",
+                      borderRadius: "8px",
+                      padding: "5px 11px",
+                      fontSize: "11.5px",
+                      fontWeight: 500,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {copiedConfig
+                      ? "Copied!"
+                      : mcpSnippetTab === "claude"
+                        ? "Copy Command"
+                        : mcpSnippetTab === "cursor"
+                          ? "Copy mcp.json"
+                          : "Copy curl"}
+                  </button>
+                </div>
+                {mcpSnippetTab === "curl" && (
+                  <span style={{ fontSize: "11.5px", color: "#0b6b4f" }}>
+                    Zero auth required — calls{" "}
+                    <code>earmark_list_rails</code> live right now.
+                  </span>
+                )}
+                {mcpSnippetTab !== "curl" && mcpTokenData && !mcpTokenVisible && (
+                  <span style={{ fontSize: "11px", color: "#5b6470" }}>
+                    Token masked on screen; clicking Copy copies your active
+                    24h token.
+                  </span>
+                )}
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: "12px",
+                    borderRadius: "10px",
+                    border: "1px solid #e4e6e0",
+                    background: "#f9f9f7",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "11.5px",
+                    lineHeight: 1.45,
+                    overflowX: "auto",
+                    color: "#11161c",
+                  }}
+                >
+                  {activeSnippetDisplay}
+                </pre>
+              </div>
+
               <div style={{ display: "grid", gap: "6px" }}>
                 <strong style={{ fontSize: "12.5px" }}>
                   Registered Tools ({mcpManifest?.tools.length ?? 0})
@@ -2932,53 +3330,6 @@ export function V2OperatorControlCenter({
                     </div>
                   ))}
                 </div>
-              </div>
-
-              <div style={{ display: "grid", gap: "6px" }}>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "8px",
-                  }}
-                >
-                  <strong style={{ fontSize: "12.5px" }}>
-                    MCP Client JSON Config
-                  </strong>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyMcpConfig()}
-                    style={{
-                      background: "#0d131a",
-                      color: "#fff",
-                      border: "1px solid #0d131a",
-                      borderRadius: "8px",
-                      padding: "5px 11px",
-                      fontSize: "11.5px",
-                      fontWeight: 500,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {copiedConfig ? "Copied!" : "Copy JSON Config"}
-                  </button>
-                </div>
-                <pre
-                  style={{
-                    margin: 0,
-                    padding: "12px",
-                    borderRadius: "10px",
-                    border: "1px solid #e4e6e0",
-                    background: "#f9f9f7",
-                    fontFamily: "var(--font-mono)",
-                    fontSize: "11.5px",
-                    lineHeight: 1.45,
-                    overflowX: "auto",
-                    color: "#11161c",
-                  }}
-                >
-                  {mcpConfigSnippet}
-                </pre>
               </div>
             </>
           )}
