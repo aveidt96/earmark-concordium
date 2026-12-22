@@ -1,11 +1,11 @@
-import { getAuthenticatedOwnerAddress } from "../../../../lib/concordium-session";
+import { resolveOperatorOwnerAddress } from "../../../../lib/payment-adapters/approvals";
 import { executeUnifiedPayment } from "../../../../lib/payment-adapters/executor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const ownerAddress = await getAuthenticatedOwnerAddress();
+  const ownerAddress = await resolveOperatorOwnerAddress(request);
   if (!ownerAddress) {
     return Response.json(
       { error: "UNAUTHORIZED" },

@@ -13,6 +13,7 @@ import {
 } from "../../../../lib/concordium";
 import {
   getAuthenticatedOwnerAddress,
+  isEvmAddress,
   isJudgeSandbox,
 } from "../../../../lib/concordium-session";
 
@@ -56,6 +57,17 @@ export async function GET() {
   try {
     const ownerAddress = await getAuthenticatedOwnerAddress();
     const judgeSandbox = isJudgeSandbox(ownerAddress);
+    const isEvmOwner = isEvmAddress(ownerAddress);
+    const isConcordiumOwner = Boolean(
+      ownerAddress && CONCORDIUM_ADDRESS_REGEX.test(ownerAddress),
+    );
+    const walletType: "evm" | "concordium" | "judge" | null = judgeSandbox
+      ? "judge"
+      : isEvmOwner
+        ? "evm"
+        : isConcordiumOwner
+          ? "concordium"
+          : null;
     const { concordiumAgentId, agentAddress } = getPublicConcordiumAgentInfo();
     const sponsorAddress = getPublicConcordiumSponsorAddress();
 
@@ -68,7 +80,7 @@ export async function GET() {
       agentAddress && CONCORDIUM_ADDRESS_REGEX.test(agentAddress)
         ? getConcordiumAccountBalanceMicroCcd(agentAddress)
         : Promise.resolve(null),
-      ownerAddress && !judgeSandbox
+      ownerAddress && isConcordiumOwner
         ? getConcordiumAccountBalanceMicroCcd(ownerAddress)
         : Promise.resolve(null),
       sponsorAddress && CONCORDIUM_ADDRESS_REGEX.test(sponsorAddress)
@@ -136,6 +148,7 @@ export async function GET() {
         ok: true,
         authenticated: Boolean(ownerAddress),
         isJudgeSandbox: judgeSandbox,
+        walletType,
         ownerAddress,
         concordiumAgentId,
         agentAddress,
@@ -175,6 +188,12 @@ export async function POST(request: Request) {
       return Response.json(
         { error: "Fund and Defund are disabled in Judge Sandbox mode." },
         { status: 403, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (!CONCORDIUM_ADDRESS_REGEX.test(ownerAddress)) {
+      return Response.json(
+        { error: "CONCORDIUM_WALLET_REQUIRED" },
+        { status: 400, headers: { "Cache-Control": "no-store" } },
       );
     }
 

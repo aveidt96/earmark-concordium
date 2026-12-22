@@ -10715,3 +10715,25 @@ Checks and limitations:
 - `git diff --stat` confirmed only `web/src/components/theme-provider.tsx`, `web/src/components/paypal-agent-console.tsx`, and `HANDOFF-PAYPAL.md` modified; zero CSS, API, lib, or DB changes.
 - `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `fix/v2.1-remove-ai-shortcut`.
 
+### 2026-12-22 — PR 2B: EIP-4361 EVM SIWE sign-in, nonce replay guard & Bearer execute parity (`feat/v2.1-evm-siwe`)
+
+Request: Save `backup/v2.1-pre-siwe-baseline` at `main` (`c2927651dedccf124bbe8fb9c1ef03070465142c`) and implement PR 2B on `feat/v2.1-evm-siwe` using already-installed `viem` (`viem`, `viem/siwe`) and `zod` without touching existing Concordium auth routes, existing DB tables/columns, `main`, earlier backup branches, or tag `v2.0.1`.
+
+Changes:
+- `web/src/lib/concordium-session.ts`: added `isEvmAddress`, `normalizeSessionOwner` (EIP-55 checksum via `getAddress`), exported `isValidSessionOwner`, extended `createSessionToken`/`verifySessionToken` for EVM owners, added domain-separated HMAC-SHA256 `createEvmChallengeToken`/`verifyEvmChallengeToken` (`earmark:evm-challenge:v1:<secret>`, 5-min TTL), added `resolveExpectedSiweOrigin` + `isSameOriginRequest`, and added idempotent `consumeAuthNonce(pool, nonce, expiresAt)` (`CREATE TABLE IF NOT EXISTS earmark_paypal.auth_nonces`, expired-row pruning, atomic `ON CONFLICT DO NOTHING RETURNING nonce`).
+- Added `web/src/app/api/auth/evm/challenge/route.ts`: `POST` route validating EVM address + `chainId` (default `84532`), issuing server-bound EIP-4361 SIWE message via `viem/siwe` and signed `challengeToken`.
+- Added `web/src/app/api/auth/evm/verify/route.ts`: `POST` route enforcing same-origin guard, challenge HMAC/expiry/domain/uri/chainId + `validateSiweMessage`, cryptographic `verifyMessage`, atomic `consumeAuthNonce` (`401 NONCE_REPLAYED` on replay), and issuing standard `earmark_session` cookie (`httpOnly`, `sameSite: "lax"`, `secure` in prod).
+- `web/src/app/api/concordium/balance/route.ts`: gated `getConcordiumAccountBalanceMicroCcd(ownerAddress)` behind `CONCORDIUM_ADDRESS_REGEX`, added `walletType` (`"evm" | "concordium" | "judge" | null`) to `GET`, and rejected non-Concordium owners on `POST` Fund/Defund with `400 CONCORDIUM_WALLET_REQUIRED`.
+- `web/src/app/api/payments/execute/route.ts`: switched auth resolution to `resolveOperatorOwnerAddress(request)` for full Cookie + Bearer parity.
+- Added `web/src/lib/evm-wallet.ts`: client EIP-1193 (`window.ethereum`) + `personal_sign` SIWE helper with actionable error handling for missing wallet or declined signature.
+- `web/src/lib/concordium-wallet.ts`: added optional `walletType` field to `ConcordiumBalanceSnapshot`.
+- `web/src/components/paypal-agent-console.tsx` & `web/src/components/public-paypal-pages.tsx`: added **Connect EVM Wallet (SIWE)** alongside **Connect Concordium Wallet**, rendered `EVM` pill + `0x1234…abcd` for EVM sessions, hid Concordium-only CCD Fund/Defund & rotate controls for EVM sessions (with Base Sepolia USDC note), and kept CIS-8004 as an optional verified agent identity badge.
+- `HANDOFF-PAYPAL.md`: appended this entry.
+
+Checks and limitations:
+- Saved `backup/v2.1-pre-siwe-baseline` on `origin` at `c2927651dedccf124bbe8fb9c1ef03070465142c`.
+- Node 22 unit + syntax verification passed for `isValidSessionOwner`/`normalizeSessionOwner`, `createEvmChallengeToken`/`verifyEvmChallengeToken` (valid, tampered, expired), `resolveExpectedSiweOrigin`/`isSameOriginRequest`, and delimiter balance + pre-JSX `stripTypeScriptTypes` across all added/modified `.ts`/`.tsx` files.
+- Confirmed zero diff under `web/src/app/api/auth/challenge/`, `web/src/app/api/auth/verify/`, and `database/`.
+- `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `feat/v2.1-evm-siwe`.
+
+

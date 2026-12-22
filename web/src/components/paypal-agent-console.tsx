@@ -22,6 +22,11 @@ import {
   type ConcordiumBalanceSnapshot,
 } from "../lib/concordium-wallet";
 import {
+  authenticateEvmWallet,
+  isEvmWalletAddress,
+  shortEvmAddress,
+} from "../lib/evm-wallet";
+import {
   PAYPAL_CORE_DEMO_SCENARIOS,
   PAYPAL_EXTRA_POLICY_SCENARIOS,
   PUBLIC_DEMO_ONLY,
@@ -156,6 +161,8 @@ function PurchasingConversation({
     };
   }, [walletOpen]);
 
+  const isEvmSession = isEvmWalletAddress(walletAddress);
+
   async function handleConnectWallet() {
     setWalletBusy(true);
     setWalletNote("");
@@ -174,6 +181,27 @@ function PurchasingConversation({
       setWalletExtensionMissing(false);
       setWalletAddress(res.account);
       setJudgeSandboxSession(false);
+      refreshBalance();
+      refreshAudit();
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  async function handleConnectEvmWallet() {
+    setWalletBusy(true);
+    setWalletNote("");
+    setWalletExtensionMissing(false);
+    try {
+      const res = await authenticateEvmWallet();
+      if (!res.authenticated || !res.account) {
+        setWalletNote(res.error || "EVM wallet sign-in declined.");
+        return;
+      }
+      setWalletAddress(res.account);
+      setJudgeSandboxSession(false);
+      setWalletOpen(false);
+      refreshBalance();
       refreshAudit();
     } finally {
       setWalletBusy(false);
@@ -196,7 +224,7 @@ function PurchasingConversation({
   }
 
   async function handleFundEarmark() {
-    if (judgeSandboxSession || !walletAddress || !balance?.agentAddress) return;
+    if (judgeSandboxSession || isEvmSession || !walletAddress || !balance?.agentAddress) return;
     const addMicro = parseCcdToMicroCcd(allotCcd);
     if (!addMicro) {
       setWalletNote("Enter a positive CCD amount (up to 6 decimals).");
@@ -280,7 +308,7 @@ function PurchasingConversation({
   }
 
   async function handleDefundEarmark() {
-    if (judgeSandboxSession || !walletAddress) return;
+    if (judgeSandboxSession || isEvmSession || !walletAddress) return;
     const amountMicro = parseCcdToMicroCcd(allotCcd);
     if (!amountMicro) {
       setWalletNote("Enter a positive CCD amount (up to 6 decimals).");
@@ -693,9 +721,27 @@ function PurchasingConversation({
                       display: "inline-block",
                     }}
                   />
-                  <span>
-                    {formatCcdFromMicro(balance?.userBalanceMicroCcd)}
-                  </span>
+                  {isEvmSession ? (
+                    <span
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "10.5px",
+                        fontWeight: 600,
+                        background: "#eef4ff",
+                        color: "#1d4ed8",
+                        border: "1px solid #bfdbfe",
+                        borderRadius: "999px",
+                        padding: "1px 6px",
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      EVM
+                    </span>
+                  ) : (
+                    <span>
+                      {formatCcdFromMicro(balance?.userBalanceMicroCcd)}
+                    </span>
+                  )}
                   <span
                     style={{
                       color: "#5b6470",
@@ -703,7 +749,9 @@ function PurchasingConversation({
                       fontSize: "12px",
                     }}
                   >
-                    {shortConcordium(walletAddress, 6, 4)}
+                    {isEvmSession
+                      ? shortEvmAddress(walletAddress)
+                      : shortConcordium(walletAddress, 6, 4)}
                   </span>
                 </>
               ) : (
@@ -713,7 +761,7 @@ function PurchasingConversation({
             {walletOpen && (
               <div
                 role="dialog"
-                aria-label="Concordium Wallet"
+                aria-label="Wallet Connection"
                 className="concordium-wallet-popover"
                 style={{
                   position: "absolute",
@@ -739,7 +787,11 @@ function PurchasingConversation({
                   }}
                 >
                   <strong style={{ fontSize: "15px", fontWeight: 600 }}>
-                    Concordium Wallet
+                    {isEvmSession
+                      ? "EVM Wallet (SIWE)"
+                      : walletAddress
+                        ? "Concordium Wallet"
+                        : "Connect Wallet"}
                   </strong>
                   <button
                     type="button"
@@ -775,13 +827,17 @@ function PurchasingConversation({
                     margin: "12px 0 14px",
                   }}
                 >
-                  Concordium Testnet · TESTNET ONLY. Demo CCD has no real-money
-                  value. Gas fees are sponsored via x402.
+                  {isEvmSession
+                    ? "Base Sepolia (eip155:84532) · Signed in via EIP-4361 (SIWE). EVM sessions operate on Base Sepolia USDC mandates."
+                    : "Multi-rail testnet environment · Sign in with an EVM wallet (MetaMask / Rabby / Base) for USDC mandates or Concordium Wallet for CCD."}
                 </div>
                 {walletAddress ? (
                   <div>
                     <div
                       style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "6px",
                         fontSize: "11px",
                         fontFamily: "var(--font-mono)",
                         letterSpacing: "0.06em",
@@ -790,7 +846,23 @@ function PurchasingConversation({
                         marginBottom: "4px",
                       }}
                     >
-                      Connected Account
+                      <span>Connected Account</span>
+                      {isEvmSession && (
+                        <span
+                          style={{
+                            fontSize: "10px",
+                            fontWeight: 600,
+                            background: "#eef4ff",
+                            color: "#1d4ed8",
+                            border: "1px solid #bfdbfe",
+                            borderRadius: "999px",
+                            padding: "0 6px",
+                            letterSpacing: "0.02em",
+                          }}
+                        >
+                          EVM
+                        </span>
+                      )}
                     </div>
                     <div
                       style={{
@@ -803,229 +875,254 @@ function PurchasingConversation({
                     >
                       {walletAddress}
                     </div>
-                    <div
-                      style={{
-                        display: "grid",
-                        gap: "8px",
-                        padding: "10px 12px",
-                        borderRadius: "12px",
-                        border: "1px solid #e4e6e0",
-                        background: "#f9f9f7",
-                        marginBottom: "14px",
-                      }}
-                    >
+                    {isEvmSession ? (
                       <div
                         style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          gap: "8px",
-                          fontSize: "13px",
+                          padding: "10px 12px",
+                          borderRadius: "12px",
+                          border: "1px solid #e4e6e0",
+                          background: "#f9f9f7",
+                          fontSize: "12.5px",
+                          lineHeight: 1.45,
+                          color: "#5b6470",
+                          marginBottom: "10px",
                         }}
                       >
-                        <span style={{ color: "#5b6470" }}>
-                          Main Wallet Balance
-                        </span>
-                        <strong style={{ fontFamily: "var(--font-mono)" }}>
-                          {formatCcdFromMicro(balance?.userBalanceMicroCcd)}
-                        </strong>
+                        EVM sessions operate on Base Sepolia USDC mandates in
+                        the Firewall Control Center below. Concordium CCD
+                        Fund/Defund requires a Concordium Wallet.
                       </div>
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          gap: "8px",
-                          fontSize: "13px",
-                        }}
-                      >
-                        <span style={{ color: "#5b6470" }}>
-                          Earmark Balance
-                        </span>
-                        <strong style={{ fontFamily: "var(--font-mono)" }}>
-                          {formatCcdFromMicro(availableAllowanceMicroCcd)}
-                        </strong>
-                      </div>
-                    </div>
-                    <div
-                      style={{
-                        display: "grid",
-                        gap: "8px",
-                        marginBottom: "10px",
-                      }}
-                    >
-                      <div
-                        className="concordium-allot-row"
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "6px",
-                        }}
-                      >
-                        {(["10", "100"] as const).map((preset) => {
-                          const active = allotCcd.trim() === preset;
-                          return (
-                            <button
-                              key={preset}
-                              type="button"
-                              onClick={() => setAllotCcd(preset)}
-                              style={{
-                                flex: "0 0 auto",
-                                background: active ? "#0d131a" : "#f3f4f1",
-                                color: active ? "#fff" : "#11161c",
-                                border: active
-                                  ? "1px solid #0d131a"
-                                  : "1px solid #e4e6e0",
-                                borderRadius: "10px",
-                                padding: "6px 10px",
-                                fontSize: "12.5px",
-                                fontWeight: 500,
-                                cursor: "pointer",
-                              }}
-                            >
-                              {preset} CCD
-                            </button>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          disabled={!canDefund}
-                          onClick={() => {
-                            if (availableAllowanceMicroCcd) {
-                              setAllotCcd(
-                                formatMicroCcdInput(availableAllowanceMicroCcd),
-                              );
-                            }
-                          }}
+                    ) : (
+                      <>
+                        <div
                           style={{
-                            flex: "0 0 auto",
-                            background: "#f3f4f1",
-                            color: "#11161c",
+                            display: "grid",
+                            gap: "8px",
+                            padding: "10px 12px",
+                            borderRadius: "12px",
                             border: "1px solid #e4e6e0",
-                            borderRadius: "10px",
-                            padding: "6px 9px",
-                            fontSize: "12.5px",
-                            fontWeight: 500,
-                            cursor: canDefund ? "pointer" : "not-allowed",
-                            opacity: canDefund ? 1 : 0.5,
+                            background: "#f9f9f7",
+                            marginBottom: "14px",
                           }}
                         >
-                          Max
-                        </button>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          aria-label="Allotment amount in CCD"
-                          value={allotCcd}
-                          onChange={(event) => setAllotCcd(event.target.value)}
-                          placeholder="100"
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: "8px",
+                              fontSize: "13px",
+                            }}
+                          >
+                            <span style={{ color: "#5b6470" }}>
+                              Main Wallet Balance
+                            </span>
+                            <strong style={{ fontFamily: "var(--font-mono)" }}>
+                              {formatCcdFromMicro(balance?.userBalanceMicroCcd)}
+                            </strong>
+                          </div>
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: "8px",
+                              fontSize: "13px",
+                            }}
+                          >
+                            <span style={{ color: "#5b6470" }}>
+                              Earmark Balance
+                            </span>
+                            <strong style={{ fontFamily: "var(--font-mono)" }}>
+                              {formatCcdFromMicro(availableAllowanceMicroCcd)}
+                            </strong>
+                          </div>
+                        </div>
+                        <div
                           style={{
-                            flex: "1 1 0",
-                            minWidth: 0,
-                            background: "#fff",
-                            border: "1px solid #e4e6e0",
-                            borderRadius: "10px",
-                            padding: "6px 10px",
-                            fontSize: "13px",
-                            fontFamily: "var(--font-mono)",
-                            color: "#11161c",
+                            display: "grid",
+                            gap: "8px",
+                            marginBottom: "10px",
                           }}
-                        />
-                      </div>
-                    </div>
-                    <div
-                      className="concordium-wallet-cta-row"
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "1fr 1fr",
-                        gap: "8px",
-                      }}
-                    >
-                      <button
-                        type="button"
-                        disabled={
-                          walletBusy ||
-                          judgeSandboxSession ||
-                          !balance?.agentAddress
-                        }
-                        onClick={() => void handleFundEarmark()}
-                        style={{
-                          background: "#0d131a",
-                          color: "#fff",
-                          border: "1px solid #0d131a",
-                          borderRadius: "12px",
-                          padding: "10px 12px",
-                          fontSize: "13.5px",
-                          fontWeight: 500,
-                          width: "100%",
-                          cursor:
-                            walletBusy ||
-                            judgeSandboxSession ||
-                            !balance?.agentAddress
-                              ? "not-allowed"
-                              : "pointer",
-                          opacity:
-                            walletBusy ||
-                            judgeSandboxSession ||
-                            !balance?.agentAddress
-                              ? 0.55
-                              : 1,
-                        }}
-                      >
-                        {walletBusy ? "Working…" : "Fund Earmark"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={
-                          walletBusy || judgeSandboxSession || !canDefund
-                        }
-                        onClick={() => void handleDefundEarmark()}
-                        style={{
-                          background: "#f3f4f1",
-                          color: "#11161c",
-                          border: "1px solid #e4e6e0",
-                          borderRadius: "12px",
-                          padding: "10px 12px",
-                          fontSize: "13.5px",
-                          fontWeight: 500,
-                          width: "100%",
-                          cursor:
-                            walletBusy || judgeSandboxSession || !canDefund
-                              ? "not-allowed"
-                              : "pointer",
-                          opacity:
-                            walletBusy || judgeSandboxSession || !canDefund
-                              ? 0.55
-                              : 1,
-                        }}
-                      >
-                        Defund Earmark
-                      </button>
-                    </div>
-                    <p
-                      style={{
-                        fontSize: "11.5px",
-                        lineHeight: 1.45,
-                        color: "#5b6470",
-                        margin: "8px 0 0",
-                      }}
-                    >
-                      Need Testnet CCD? Open Concordium Wallet → Activity →
-                      Request CCD ·{" "}
-                      <a
-                        href="https://docs.concordium.com/en/mainnet/tutorials/plt/request-ccd.html"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{
-                          color: "#11161c",
-                          fontWeight: 500,
-                          textDecoration: "underline",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        Guide ↗
-                      </a>
-                    </p>
+                        >
+                          <div
+                            className="concordium-allot-row"
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "6px",
+                            }}
+                          >
+                            {(["10", "100"] as const).map((preset) => {
+                              const active = allotCcd.trim() === preset;
+                              return (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => setAllotCcd(preset)}
+                                  style={{
+                                    flex: "0 0 auto",
+                                    background: active ? "#0d131a" : "#f3f4f1",
+                                    color: active ? "#fff" : "#11161c",
+                                    border: active
+                                      ? "1px solid #0d131a"
+                                      : "1px solid #e4e6e0",
+                                    borderRadius: "10px",
+                                    padding: "6px 10px",
+                                    fontSize: "12.5px",
+                                    fontWeight: 500,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  {preset} CCD
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              disabled={!canDefund}
+                              onClick={() => {
+                                if (availableAllowanceMicroCcd) {
+                                  setAllotCcd(
+                                    formatMicroCcdInput(
+                                      availableAllowanceMicroCcd,
+                                    ),
+                                  );
+                                }
+                              }}
+                              style={{
+                                flex: "0 0 auto",
+                                background: "#f3f4f1",
+                                color: "#11161c",
+                                border: "1px solid #e4e6e0",
+                                borderRadius: "10px",
+                                padding: "6px 9px",
+                                fontSize: "12.5px",
+                                fontWeight: 500,
+                                cursor: canDefund ? "pointer" : "not-allowed",
+                                opacity: canDefund ? 1 : 0.5,
+                              }}
+                            >
+                              Max
+                            </button>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              aria-label="Allotment amount in CCD"
+                              value={allotCcd}
+                              onChange={(event) =>
+                                setAllotCcd(event.target.value)
+                              }
+                              placeholder="100"
+                              style={{
+                                flex: "1 1 0",
+                                minWidth: 0,
+                                background: "#fff",
+                                border: "1px solid #e4e6e0",
+                                borderRadius: "10px",
+                                padding: "6px 10px",
+                                fontSize: "13px",
+                                fontFamily: "var(--font-mono)",
+                                color: "#11161c",
+                              }}
+                            />
+                          </div>
+                        </div>
+                        <div
+                          className="concordium-wallet-cta-row"
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "1fr 1fr",
+                            gap: "8px",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            disabled={
+                              walletBusy ||
+                              judgeSandboxSession ||
+                              !balance?.agentAddress
+                            }
+                            onClick={() => void handleFundEarmark()}
+                            style={{
+                              background: "#0d131a",
+                              color: "#fff",
+                              border: "1px solid #0d131a",
+                              borderRadius: "12px",
+                              padding: "10px 12px",
+                              fontSize: "13.5px",
+                              fontWeight: 500,
+                              width: "100%",
+                              cursor:
+                                walletBusy ||
+                                judgeSandboxSession ||
+                                !balance?.agentAddress
+                                  ? "not-allowed"
+                                  : "pointer",
+                              opacity:
+                                walletBusy ||
+                                judgeSandboxSession ||
+                                !balance?.agentAddress
+                                  ? 0.55
+                                  : 1,
+                            }}
+                          >
+                            {walletBusy ? "Working…" : "Fund Earmark"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              walletBusy || judgeSandboxSession || !canDefund
+                            }
+                            onClick={() => void handleDefundEarmark()}
+                            style={{
+                              background: "#f3f4f1",
+                              color: "#11161c",
+                              border: "1px solid #e4e6e0",
+                              borderRadius: "12px",
+                              padding: "10px 12px",
+                              fontSize: "13.5px",
+                              fontWeight: 500,
+                              width: "100%",
+                              cursor:
+                                walletBusy || judgeSandboxSession || !canDefund
+                                  ? "not-allowed"
+                                  : "pointer",
+                              opacity:
+                                walletBusy || judgeSandboxSession || !canDefund
+                                  ? 0.55
+                                  : 1,
+                            }}
+                          >
+                            Defund Earmark
+                          </button>
+                        </div>
+                        <p
+                          style={{
+                            fontSize: "11.5px",
+                            lineHeight: 1.45,
+                            color: "#5b6470",
+                            margin: "8px 0 0",
+                          }}
+                        >
+                          Need Testnet CCD? Open Concordium Wallet → Activity →
+                          Request CCD ·{" "}
+                          <a
+                            href="https://docs.concordium.com/en/mainnet/tutorials/plt/request-ccd.html"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              color: "#11161c",
+                              fontWeight: 500,
+                              textDecoration: "underline",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            Guide ↗
+                          </a>
+                        </p>
+                      </>
+                    )}
                     {walletNote && (
                       <p
                         style={{
@@ -1061,75 +1158,55 @@ function PurchasingConversation({
                     <p
                       style={{
                         margin: "0 0 12px",
-                        fontSize: "13.5px",
+                        fontSize: "13px",
+                        lineHeight: 1.45,
                         color: "#5b6470",
                       }}
                     >
-                      Connect Concordium Wallet to unlock your vault.
+                      Sign in with an EVM wallet (MetaMask / Rabby / Base) or
+                      Concordium Wallet to unlock your vault. CIS-8004 agent
+                      identity is optional.
                     </p>
-                    <button
-                      type="button"
-                      disabled={walletBusy}
-                      onClick={() => void handleConnectWallet()}
-                      style={{
-                        background: "#0d131a",
-                        color: "#fff",
-                        border: "1px solid #0d131a",
-                        borderRadius: "12px",
-                        padding: "10px 14px",
-                        fontSize: "14px",
-                        fontWeight: 500,
-                        width: "100%",
-                        cursor: walletBusy ? "not-allowed" : "pointer",
-                        opacity: walletBusy ? 0.65 : 1,
-                      }}
-                    >
-                      {walletBusy ? "Signing in…" : "Connect Wallet"}
-                    </button>
-                    <div
-                      className="concordium-wallet-cta-row"
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "1fr 1fr",
-                        gap: "8px",
-                        marginTop: "10px",
-                      }}
-                    >
+                    <div style={{ display: "grid", gap: "8px" }}>
                       <button
                         type="button"
-                        disabled
+                        disabled={walletBusy}
+                        onClick={() => void handleConnectEvmWallet()}
                         style={{
                           background: "#0d131a",
                           color: "#fff",
                           border: "1px solid #0d131a",
                           borderRadius: "12px",
-                          padding: "10px 12px",
+                          padding: "10px 14px",
                           fontSize: "13.5px",
                           fontWeight: 500,
                           width: "100%",
-                          cursor: "not-allowed",
-                          opacity: 0.45,
+                          cursor: walletBusy ? "not-allowed" : "pointer",
+                          opacity: walletBusy ? 0.65 : 1,
                         }}
                       >
-                        Fund Earmark
+                        {walletBusy
+                          ? "Signing in…"
+                          : "Connect EVM Wallet (SIWE)"}
                       </button>
                       <button
                         type="button"
-                        disabled
+                        disabled={walletBusy}
+                        onClick={() => void handleConnectWallet()}
                         style={{
-                          background: "#f3f4f1",
+                          background: "#fff",
                           color: "#11161c",
-                          border: "1px solid #e4e6e0",
+                          border: "1px solid #d5d8d0",
                           borderRadius: "12px",
-                          padding: "10px 12px",
+                          padding: "10px 14px",
                           fontSize: "13.5px",
                           fontWeight: 500,
                           width: "100%",
-                          cursor: "not-allowed",
-                          opacity: 0.45,
+                          cursor: walletBusy ? "not-allowed" : "pointer",
+                          opacity: walletBusy ? 0.65 : 1,
                         }}
                       >
-                        Defund Earmark
+                        Connect Concordium Wallet
                       </button>
                     </div>
                     {walletExtensionMissing && (
@@ -1140,7 +1217,8 @@ function PurchasingConversation({
                           margin: "10px 0 0",
                         }}
                       >
-                        Install Concordium Wallet for Web to connect.
+                        Install Concordium Wallet for Web to connect via
+                        Concordium.
                       </p>
                     )}
                     {walletNote && (
@@ -1215,7 +1293,7 @@ function PurchasingConversation({
                     : "RECORDED SANDBOX MANDATE"}
             </h3>
             <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-              {publicResearch && walletAddress && !judgeSandboxSession && (
+              {publicResearch && walletAddress && !judgeSandboxSession && !isEvmSession && (
                 <button
                   type="button"
                   onClick={openRotateModal}
@@ -1253,21 +1331,27 @@ function PurchasingConversation({
               <strong>
                 {!walletAddress
                   ? "0.0000 CCD"
-                  : availableAllowanceMicroCcd !== null
-                    ? formatCcdFromMicro(availableAllowanceMicroCcd)
-                    : "Loading…"}
+                  : isEvmSession
+                    ? "Base Sepolia USDC"
+                    : availableAllowanceMicroCcd !== null
+                      ? formatCcdFromMicro(availableAllowanceMicroCcd)
+                      : "Loading…"}
                 {!walletAddress ? (
                   <span> 0 microCCD</span>
+                ) : isEvmSession ? (
+                  <span> EVM SIWE Session</span>
                 ) : availableAllowanceMicroCcd !== null ? (
                   <span> {availableAllowanceMicroCcd} microCCD</span>
                 ) : null}
               </strong>
               <p>
-                {walletAddress
-                  ? "Concordium CCD allowance governed by Neon mandates. Switch rails below for Base Sepolia USDC."
-                  : "Connect Concordium Wallet to unlock your vault."}
+                {isEvmSession
+                  ? "EVM wallet authenticated via EIP-4361 (SIWE). Create and manage Base Sepolia USDC mandates in the Firewall Control Center below."
+                  : walletAddress
+                    ? "Concordium CCD allowance governed by Neon mandates. Switch rails below for Base Sepolia USDC."
+                    : "Connect an EVM Wallet (SIWE) or Concordium Wallet to unlock your vault."}
               </p>
-              {rotateOpen && walletAddress && !judgeSandboxSession && (
+              {rotateOpen && walletAddress && !judgeSandboxSession && !isEvmSession && (
                 <div
                   role="dialog"
                   aria-label="Update or Rotate Spending Cap"
