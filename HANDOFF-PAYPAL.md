@@ -10755,5 +10755,19 @@ Checks and limitations:
 - Confirmed zero diff under `database/`, `web/src/app/api/auth/challenge/`, `web/src/app/api/auth/verify/`, and `web/src/app/api/auth/evm/`.
 - `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `feat/v2.1-mcp-quickstart`.
 
+### 2026-12-22 — `v2.1.0` Release Tag, `README.md` Refresh & Merged Branch Cleanup (`main`)
+
+Request: Refresh `README.md` on `main` for the `v2.1.0` release (`d583fffd02b861428d572c08602be0f6afc8e676`) and prune merged `v2.1` feature branches (local and remote) while keeping `v2.0.1`, `v2.1.0`, all `backup/*` branches, and all source/DB/env files untouched.
+
+Changes:
+- `README.md`: refreshed for `v2.1.0` (`d583fffd02b861428d572c08602be0f6afc8e676`) while preserving the `v2.0.1` Base Sepolia USDC proof (`0xe43a0a65...3d6ad`) and `v1.0-hackathon-submission` (`ac26158`) notes; documented Zero-Signup Interactive Demo Mode (`sim_tx_`), dedicated routes (`/`, `/ai`, `/mandates`, `/activity`, `/security`, `/judge`), Dual-Wallet Auth (EIP-4361 EVM SIWE + `earmark_paypal.auth_nonces` replay guard + Concordium Wallet + optional `CIS-8004`), and One-Command MCP Quickstart (Claude Code, Cursor `mcp.json`, zero-auth `curl`, and 24h scoped `mcp-agent` tokens blocked with `403 MCP_TOKEN_CANNOT_APPROVE` on Step-Up `/approve` and `/reject`).
+- `HANDOFF-PAYPAL.md`: appended this dated entry.
+- Git housekeeping: pruned merged `v2.1` feature branches (`feat/v2.1-firewall-ux`, `feat/v2.1-open-onboarding`, `fix/v2.1-remove-ai-shortcut`, `feat/v2.1-evm-siwe`, `feat/v2.1-mcp-quickstart`) locally and on `origin` after verifying each is an ancestor of `main`.
+
+Checks and limitations:
+- Documentation-only commit on `main`; confirmed zero source, DB, or env file changes (`git diff --stat`).
+- Confirmed tags `v2.0.1` (`0e9a0c8`) and `v2.1.0` (`4ccc65e` -> `d583fff`) and all `backup/*` branches remain untouched on `origin`.
+
+
 
 

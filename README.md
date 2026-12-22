@@ -1,23 +1,38 @@
-# Earmark v2.0.0
+# Earmark v2.1.0
 
-Rail-agnostic, fail-closed AI spend-control firewall with two-tier wallet custody, `CIS-8004` on-chain agent identity, append-only Neon PostgreSQL spending mandates (`CCD` and `USDC`), end-to-end `request_id` idempotency, EU AI Act Article 14 step-up human approvals, a zero-dependency Streamable HTTP MCP server (`/api/mcp`), and EU AI Act Article 12 JSON audit exports.
+Rail-agnostic, fail-closed AI spend-control firewall with dual-wallet authentication (EIP-4361 EVM SIWE + Concordium Wallet), optional `CIS-8004` on-chain agent identity, append-only Neon PostgreSQL spending mandates (`CCD` and `USDC`), zero-signup Interactive Demo Mode, end-to-end `request_id` idempotency, EU AI Act Article 14 step-up human approvals, a zero-dependency Streamable HTTP MCP server (`/api/mcp`) with scoped 24h `mcp-agent` tokens, and EU AI Act Article 12 JSON audit exports.
 
-## v2.0.0 Release Overview
+## Release Overview
 
+- **v2.1.0 (`main` / tag `v2.1.0` -> `d583fffd02b861428d572c08602be0f6afc8e676`):** Promotes the Spend Control Firewall to `/`, splits Earmark AI research & `x402` checkout onto `/ai`, adds **Zero-Signup Interactive Demo Mode** (browser memory only, `sim_tx_` receipts), adds **EIP-4361 EVM SIWE** sign-in (`viem/siwe` + atomic `earmark_paypal.auth_nonces` replay guard) alongside Concordium Wallet, adds **One-Command MCP Quickstart** (Claude Code, Cursor `mcp.json`, zero-auth `curl`) with opt-in 24h scoped `mcp-agent` tokens (`POST /api/auth/mcp-token`, blocked with `403 MCP_TOKEN_CANNOT_APPROVE` on `/approve` and `/reject`), auto-syncs Active Mandate <-> Payment Rail with human-readable decimal amounts, and adds Bearer auth parity on `POST /api/payments/execute`.
+- **v2.0.1 Live Proof (`v2.0.1` -> `b71fd27`):** Preserved live Base Sepolia USDC (`eip155:84532`) Step-Up HITL settlement proof (`0.100000 USDC` on BaseScan) and `6/6 PASS` external MCP E2E verification.
 - **Hackathon Snapshot Preserved (`v1.0-hackathon-submission` -> `ac26158`):** The Encode Club Concordium Trusted Agents Hackathon submission is preserved on tag `v1.0-hackathon-submission` with full backwards compatibility on `/judge`, `/api/concordium/settle`, `/api/concordium/chain`, and `/api/concordium/reservations`.
-- **v2.0.0 (`main` / tag `v2.0.0`):** Decouples the Neon policy firewall from x402 via a modular `PaymentAdapter` layer supporting Concordium Testnet (`x402-concordium`, `direct-transfer-concordium`) and Base Sepolia USDC (`evm-erc20-base-sepolia`), adds cross-rail currency isolation, non-blocking EU AI Act Article 14 step-up HITL approvals, a 5-tool Streamable HTTP MCP server, multi-currency mandates, sponsor gas health monitoring (`/api/health`), and an integrated Operator Control Center UI.
 
-## Live Production Links & Demo Video
+## Live Production Routes & Links
 
-- **Demo Video (YouTube):** [Watch the Earmark Demo](https://www.youtube.com/watch?v=XXlPFWsTeeo)
-- **Zero-Wallet Judge Sandbox:** [https://earmark-concordium.vercel.app/judge](https://earmark-concordium.vercel.app/judge) (pre-funded Testnet sandbox, zero wallet setup required)
-- **Main Application & v2 Operator Console:** [https://earmark-concordium.vercel.app](https://earmark-concordium.vercel.app)
-- **Public Audit Ledger & Article 12 Export:** [https://earmark-concordium.vercel.app/activity](https://earmark-concordium.vercel.app/activity)
+- **Spend Control Firewall (`/`):** [https://earmark-concordium.vercel.app](https://earmark-concordium.vercel.app) (multi-rail firewall console + zero-signup Interactive Demo Mode)
+- **Earmark AI Research & `x402` Checkout (`/ai`):** [https://earmark-concordium.vercel.app/ai](https://earmark-concordium.vercel.app/ai)
+- **Mandates (`/mandates`):** [https://earmark-concordium.vercel.app/mandates](https://earmark-concordium.vercel.app/mandates)
+- **Public Audit Ledger & Article 12 Export (`/activity`):** [https://earmark-concordium.vercel.app/activity](https://earmark-concordium.vercel.app/activity)
+- **Security & Guardrails (`/security`):** [https://earmark-concordium.vercel.app/security](https://earmark-concordium.vercel.app/security)
+- **Zero-Wallet Judge Sandbox (`/judge`):** [https://earmark-concordium.vercel.app/judge](https://earmark-concordium.vercel.app/judge) (pre-funded Concordium Testnet sandbox, read-only operator locks)
 - **Streamable HTTP MCP Server:** [https://earmark-concordium.vercel.app/api/mcp](https://earmark-concordium.vercel.app/api/mcp)
 - **Supported Payment Rails Discovery:** [https://earmark-concordium.vercel.app/api/payments/rails](https://earmark-concordium.vercel.app/api/payments/rails)
 - **Operational Health Endpoint:** [https://earmark-concordium.vercel.app/api/health](https://earmark-concordium.vercel.app/api/health)
 - **Hierarchical Multi-Agent Reservations API:** [https://earmark-concordium.vercel.app/api/concordium/reservations](https://earmark-concordium.vercel.app/api/concordium/reservations)
+- **Demo Video (YouTube):** [Watch the Earmark Demo](https://www.youtube.com/watch?v=XXlPFWsTeeo)
 - **Source Repository:** [https://github.com/aveidt96/earmark-concordium](https://github.com/aveidt96/earmark-concordium) (default branch: `main`)
+
+---
+
+## v2.1.0 Open Onboarding & Security Highlights
+
+- **Zero-Signup Interactive Demo Mode:** Click **Try Interactive Demo (no wallet)** on `/` to test allowlist blocks (`403 UNAPPROVED_MERCHANT`), currency isolation (`403 CURRENCY_MISMATCH`), cap enforcement (`403 CAP_EXCEEDED`), idempotent replays, and Step-Up HITL approvals (`202 PENDING_APPROVAL` -> `Approve & Execute` / `Reject`). State stays strictly in React browser memory (no `localStorage`, no Neon writes, no real funds, simulated `sim_tx_` receipts with zero `0x` hashes or fake explorer links).
+- **Dual-Wallet Authentication (EVM SIWE + Concordium Wallet):**
+  - **EIP-4361 EVM SIWE:** Sign in with MetaMask, Rabby, or Coinbase Wallet via `POST /api/auth/evm/challenge` and `POST /api/auth/evm/verify` (`viem/siwe`), protected by domain-separated HMAC challenge tokens, strict same-origin `Origin`/`Referer` validation, and atomic single-use nonce consumption in `earmark_paypal.auth_nonces` (`401 NONCE_REPLAYED` on replay).
+  - **Concordium Wallet:** Existing challenge/verify flow preserved untouched for Concordium CCD mandates and Fund/Defund.
+  - **Optional `CIS-8004` Identity:** `CIS-8004` remains a verified Concordium agent identity badge, not a prerequisite to sign in.
+- **Firewall-First UX:** Auto-synced Active Mandate <-> Payment Rail selection (with an opt-in **Allow mismatch** toggle to test `403 CURRENCY_MISMATCH`), human-readable decimal amount inputs (`0.10 USDC`, `0.01 CCD`), live sidebar **Approvals** pending badge, and dedicated `/ai` route for Earmark AI research and `x402` tool chains.
 
 ---
 
@@ -72,20 +87,32 @@ Every unified payment (`POST /api/payments/execute` and MCP `earmark_pay`, imple
 
 ---
 
-## Streamable HTTP MCP Server (`/api/mcp`)
+## Streamable HTTP MCP Server (`/api/mcp`) & One-Command Quickstart
 
 Earmark exposes a zero-dependency Streamable HTTP MCP Server (`JSON-RPC 2.0`, protocol version `2025-03-26`) at `/api/mcp`:
 
 - **Manifest & Discovery:** `GET /api/mcp` and JSON-RPC `initialize` / `tools/list` require no authentication.
-- **Auth Methods:** `Cookie: earmark_session=<token>` or `Authorization: Bearer <earmark_session_or_EARMARK_MCP_API_KEY>`.
+- **Auth Methods:** `Cookie: earmark_session=<token>` or `Authorization: Bearer <mcp-agent-token | earmark_session | EARMARK_MCP_API_KEY>`.
+- **Scoped 24h `mcp-agent` Tokens (`POST /api/auth/mcp-token`):**
+  - Mintable only via a same-origin request carrying an active human `operator` `earmark_session` cookie (Bearer tokens cannot mint additional tokens).
+  - Hard-capped at 24h TTL (`86400s`), held strictly in browser memory inside Tab 3 (**Connect Agent (MCP)**, never `localStorage`), and explicitly blocked with HTTP `403 MCP_TOKEN_CANNOT_APPROVE` on `POST /api/payments/approvals/[id]/approve` and `/reject` so agents cannot self-approve Step-Up requests.
 - **5 Registered Tools:**
   1. `earmark_list_rails` *(public)*: Lists all 3 registered payment adapters and capabilities.
-  2. `earmark_balance` *(auth)*: Returns active mandate allowance, live Concordium agent balance, and sponsor gas health (`sponsorLowGas`).
+  2. `earmark_balance` *(auth)*: Returns active mandate allowance, explicit `mandate.currency`, live Concordium agent balance, and sponsor gas health (`sponsorLowGas`).
   3. `earmark_pay` *(auth)*: Executes a policy-gated, idempotent payment across any rail (supports `mandateId` and `requireApproval: true`; returns MCP `isError: true` on pre-sign firewall blocks and non-error `status: "PENDING_APPROVAL"` on HTTP `202`).
   4. `earmark_list_approvals` *(auth)*: Lists pending or resolved step-up approvals (`status: "PENDING" | "ALL"`) with auto-expiry.
   5. `earmark_audit_log` *(auth)*: Reads recent `neon-policy-v1` settlements and policy-blocked audit events scoped to the authenticated owner.
 
-### MCP Client Configuration
+### One-Command MCP Quickstart
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport http earmark https://earmark-concordium.vercel.app/api/mcp \
+  --header "Authorization: Bearer <YOUR_MCP_TOKEN>"
+```
+
+**Cursor / JSON (`mcp.json`):**
 
 ```json
 {
@@ -94,11 +121,19 @@ Earmark exposes a zero-dependency Streamable HTTP MCP Server (`JSON-RPC 2.0`, pr
       "type": "http",
       "url": "https://earmark-concordium.vercel.app/api/mcp",
       "headers": {
-        "Authorization": "Bearer <YOUR_EARMARK_TOKEN>"
+        "Authorization": "Bearer <YOUR_MCP_TOKEN>"
       }
     }
   }
 }
+```
+
+**Zero-Auth `curl` Smoke Test (`earmark_list_rails`):**
+
+```bash
+curl -sS -X POST https://earmark-concordium.vercel.app/api/mcp \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"earmark_list_rails","arguments":{}}}'
 ```
 
 ---
@@ -111,20 +146,19 @@ Earmark exposes a zero-dependency Streamable HTTP MCP Server (`JSON-RPC 2.0`, pr
   - Explicit `mandateId` routing is supported in `POST /api/payments/execute`, MCP `earmark_pay`, and the Console UI **Active Mandate** switcher bar.
 - **Step-Up Approvals Queue (EU AI Act Art. 14):**
   - `GET /api/payments/approvals?status=ALL&limit=20` lists pending and resolved approvals (auto-expiring stale rows after 15 minutes).
-  - `POST /api/payments/approvals/[id]/approve` locks the row (`FOR UPDATE`), verifies ownership and TTL, executes the bound `intent_payload`, updates the row to `EXECUTED` with `tx_hash`, and logs `PAYMENT_APPROVAL_GRANTED`.
-  - `POST /api/payments/approvals/[id]/reject` marks the row `REJECTED` with an optional `{ note }` and logs `PAYMENT_APPROVAL_REJECTED` with zero funds moved.
+  - `POST /api/payments/approvals/[id]/approve` locks the row (`FOR UPDATE`), enforces human `operator` scope (`403 MCP_TOKEN_CANNOT_APPROVE` for `mcp-agent` tokens), verifies ownership and TTL, executes the bound `intent_payload`, updates the row to `EXECUTED` with `tx_hash`, and logs `PAYMENT_APPROVAL_GRANTED`.
+  - `POST /api/payments/approvals/[id]/reject` enforces human `operator` scope, marks the row `REJECTED` with an optional `{ note }`, and logs `PAYMENT_APPROVAL_REJECTED` with zero funds moved.
 - **Read-Only `/judge` Sandbox Protections:**
   - All mutating operator endpoints (`POST /api/concordium/mandates/rotate`, `POST /api/payments/mandates`, `POST /api/payments/approvals/[id]/approve`, `POST /api/payments/approvals/[id]/reject`, plus `Fund`/`Defund`) fail closed with HTTP `403 JUDGE_SANDBOX_READ_ONLY` on `/judge` sessions.
 
 ---
 
-## 60-Second Judge Walkthrough
+## 60-Second Walkthrough
 
-1. **Enter the pre-funded sandbox:** Open [`/judge`](https://earmark-concordium.vercel.app/judge). Earmark mints an `HttpOnly` sandbox session backed by an active Neon `CCD` mandate (read-only operator locks enforced).
-2. **Verify agent identity and rails:** Click the top-bar `CIS-8004` badge to inspect the verified Concordium agent identifier and live `ccdexplorer.io/testnet` link.
-3. **Run a multi-tool `x402` chain in one click:** In **Available x402 Tools (4)**, click **Run Due Diligence Chain (3 live tools · 0.30 CCD)** to settle three sequential live-data `HTTP 402` tool calls (`market-pulse`, `contract-audit`, `entity-kyb`) on Concordium Testnet with `0 CCD` user gas.
-4. **Test the v2 Operator Control Center:** Below the chat panel, inspect all 3 rails in **Payment Rails & Unified Pay**, test pre-sign `403 CURRENCY_MISMATCH` by selecting `evm-erc20-base-sepolia` against the `CCD` mandate, check `requireApproval` to queue a `202 PENDING_APPROVAL` entry in **Step-Up Approvals**, and copy the MCP config in **Connect Agent (MCP)**.
-5. **Inspect finality and compliance exports:** Click any `Tx ... ↗` link to open `ccdexplorer.io/testnet`, click **Download Audit Log (JSON)** (`eu-ai-act-article-12-audit-v1`), and review [`/activity`](https://earmark-concordium.vercel.app/activity).
+1. **Try Zero-Signup Demo Mode or `/judge`:** Open [`/`](https://earmark-concordium.vercel.app) and click **Try Interactive Demo (no wallet)** for an instant in-memory simulation, or open [`/judge`](https://earmark-concordium.vercel.app/judge) for a pre-funded Concordium Testnet sandbox (or sign in directly via **Connect EVM Wallet (SIWE)** / **Connect Concordium Wallet**).
+2. **Test the Spend Control Firewall (`/`):** Inspect all 3 rails in **Payment Rails & Unified Pay**, toggle **Allow mismatch** to verify pre-sign `403 CURRENCY_MISMATCH`, check `requireApproval` to queue a `202 PENDING_APPROVAL` entry in **Step-Up Approvals**, and generate a 24h `mcp-agent` token or copy one-command setup snippets in **Connect Agent (MCP)**.
+3. **Run a live `x402` tool chain (`/ai`):** Open [`/ai`](https://earmark-concordium.vercel.app/ai) and click **Run Due Diligence Chain (3 live tools · 0.30 CCD)** to settle three sequential live-data `HTTP 402` tool calls (`market-pulse`, `contract-audit`, `entity-kyb`) on Concordium Testnet with `0 CCD` user gas.
+4. **Inspect finality and compliance exports:** Click any `Tx ... ↗` link to open `ccdexplorer.io/testnet` or `sepolia.basescan.org`, click **Download Audit Log (JSON)** (`eu-ai-act-article-12-audit-v1`), and review [`/activity`](https://earmark-concordium.vercel.app/activity).
 
 ---
 
@@ -159,17 +193,18 @@ Copy `web/.env.example` to `web/.env.local` and supply server-only credentials. 
 | `CONCORDIUM_SPONSOR_PRIVATE_KEY` | Yes | Server | Sponsor signing key for `@x402/concordium` facilitator settlement |
 | `CONCORDIUM_EXPLORER_BASE` | Optional | Server | Defaults to `https://ccdexplorer.io/testnet` |
 | `GEMINI_API_KEY` | Optional | Server | Enables Gemini function calling (`select_x402_tools`) and grounded offer discovery |
-| `AUTH_SECRET` | Optional | Server | HMAC key for `HttpOnly` `earmark_session` cookies |
+| `AUTH_SECRET` | Optional | Server | HMAC key for `HttpOnly` `earmark_session` cookies, SIWE challenges, and scoped `mcp-agent` tokens |
+| `EARMARK_ALLOWED_ORIGINS` | Optional | Server | Comma-separated extra allowed hosts/origins for EIP-4361 SIWE and same-origin auth checks |
 | `EVM_AGENT_PRIVATE_KEY` | Optional | Server | Activates `evm-erc20-base-sepolia` (`USDC`) and optional EVM `x402` signing (`503 RAIL_NOT_CONFIGURED` when unset) |
 | `EVM_BASE_SEPOLIA_RPC_URL` | Optional | Server | Override RPC endpoint for Base Sepolia (defaults to `https://sepolia.base.org`) |
 | `EVM_BASE_SEPOLIA_USDC_ADDRESS` | Optional | Server | Override Base Sepolia USDC ERC-20 contract (defaults to `0x036CbD53842c5426634e7929541eC2318f3dCF7e`) |
 | `EARMARK_STEP_UP_THRESHOLD_MINOR` | Optional | Server | Positive integer minor-unit threshold above which payments pause with `202 PENDING_APPROVAL` |
-| `EARMARK_MCP_API_KEY` | Optional | Server | Static Bearer API key for headless external MCP agents |
+| `EARMARK_MCP_API_KEY` | Optional | Server | Static Bearer API key (`mcp-agent` scope) for headless external MCP agents |
 | `ALLOW_JUDGE_APPROVALS` | Optional | Server | Set `"true"` only to allow approve/reject mutations on `/judge` (default fail-closed `403`) |
 
 ### Database Migrations (Neon PostgreSQL)
 
-Apply the schema files in order against your Neon database (v2 tables `payment_approvals` and `mandates_currency_check` updates also bootstrap idempotently at runtime):
+Apply the schema files in order against your Neon database (v2/v2.1 tables `payment_approvals`, `auth_nonces`, and `mandates_currency_check` updates also bootstrap idempotently at runtime):
 1. `database/paypal/001_sandbox.sql` (`mandates`, `attempts`, `approved_merchants`, `audit`, and immutability triggers)
 2. `database/paypal/002_owner_address.sql` (`owner_address` isolation columns and indexes)
 3. `database/paypal/003_multichain_rail.sql` (`attempts.network`)
@@ -184,4 +219,4 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) for the main console, [http://localhost:3000/judge](http://localhost:3000/judge) for the pre-funded Judge Sandbox, and [http://localhost:3000/activity](http://localhost:3000/activity) for the live activity and Article 12 audit feed.
+Open [http://localhost:3000](http://localhost:3000) for the Spend Control Firewall (and Interactive Demo Mode), [http://localhost:3000/ai](http://localhost:3000/ai) for Earmark AI research and `x402` tool chains, [http://localhost:3000/judge](http://localhost:3000/judge) for the pre-funded Judge Sandbox, and [http://localhost:3000/activity](http://localhost:3000/activity) for the live activity and Article 12 audit feed.
