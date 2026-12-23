@@ -10768,6 +10768,38 @@ Checks and limitations:
 - Documentation-only commit on `main`; confirmed zero source, DB, or env file changes (`git diff --stat`).
 - Confirmed tags `v2.0.1` (`0e9a0c8`) and `v2.1.0` (`4ccc65e` -> `d583fff`) and all `backup/*` branches remain untouched on `origin`.
 
+### 2026-12-23 — Fix Require Step-Up checkbox & Execute button overlap (`fix/v2.1-execute-layout`)
+
+Request: Fix the overlapping layout in the **Execute via Policy Firewall** section (where the `Require Step-Up` checkbox detached to the left and the `Connect Wallet to Execute` / `Execute` button overlapped the label text) strictly on a new branch `fix/v2.1-execute-layout` off `main` (`af993ec4d7802fcb6b4ed6893f4783fee68f72d8`) without touching `main`, tags `v2.0.1`/`v2.1.0`, `backup/*` branches, API routes, or `database/`.
+
+Root cause: Global unlayered CSS rule `:where(input)` in `web/src/app/globals.css:751` sets `width: 100%; padding: 12px;` on all `<input>` elements. Because the `<input type="checkbox">` elements in `web/src/components/v2-operator-panels.tsx` lacked explicit inline width/height/padding overrides, the checkbox expanded to 100% of its flex label, pushing the label text horizontally underneath the Execute button.
+
+Changes:
+- `web/src/components/v2-operator-panels.tsx`:
+  - Explicitly set compact checkbox dimensions and zero padding (`width: "16px"`, `height: "16px"`, `minWidth: "16px"`, `margin: 0`, `padding: 0`, `flexShrink: 0`, `boxShadow: "none"`, `accentColor: "#0d131a"`) on the `Require Step-Up Human Approval` checkbox (and `15px` on the adjacent `Allow mismatch (test 403 block)` checkbox) so global `:where(input)` rules cannot stretch or detach checkboxes.
+  - Updated the Execute form action row to `flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3`, grouped checkbox + text inside `<label className="flex items-center gap-2 min-w-0">`, and set `shrink-0 whitespace-nowrap` on the Execute button so it never overlaps the label on narrow or desktop viewports.
+- `HANDOFF-PAYPAL.md`: appended this dated entry.
+
+Checks and limitations:
+- Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` check passed on `web/src/components/v2-operator-panels.tsx`.
+- `git diff --stat` confirmed only `web/src/components/v2-operator-panels.tsx` and `HANDOFF-PAYPAL.md` modified; zero API/lib/DB/CSS changes.
+- `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `fix/v2.1-execute-layout`.
+
+### 2026-12-23 — Remove right sidebar cards so Firewall Control Center spans full width (`fix/v2.1-execute-layout`)
+
+Request: Remove the two right-hand sidebar cards next to the Operator Control Center (`Policy checks`: `Earmark cap check` / `Merchant allowlist` / `Multi-rail gas policy` and `Private by design`) and expand the Firewall Control Center to full width on existing branch `fix/v2.1-execute-layout` (`173c3b3b1a325a9a1d7f986980b692cb956781c1`) without touching `main`, tags `v2.0.1`/`v2.1.0`, `backup/*` branches, API routes, lib files, or `database/`.
+
+Changes:
+- `web/src/components/paypal-agent-console.tsx`: added `isFirewallView = Boolean(publicResearch && section === "firewall")`; collapsed `.norway-commerce` to `gridTemplateColumns: "minmax(0, 1fr)"` on the Firewall view and omitted `<aside className="norway-policy-rail">` (removing both the policy-check summary card and `Private by design` card) so the Operator Control Center uses the full available width on desktop and mobile while keeping `/ai` intact.
+- `HANDOFF-PAYPAL.md`: appended this dated note.
+
+Checks and limitations:
+- Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` check passed on `web/src/components/paypal-agent-console.tsx`.
+- `git diff --stat` confirmed only `web/src/components/paypal-agent-console.tsx` and `HANDOFF-PAYPAL.md` modified; zero API/lib/DB/CSS changes.
+- `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `fix/v2.1-execute-layout`.
+
+
+
 
 
 

@@ -533,10 +533,14 @@ function PurchasingConversation({
   const current = chatMode ? chatResult : loading ? null : result;
   const allowed = current?.authorizationDecision.allowed === true;
   const judgeSandbox = PUBLIC_DEMO_ONLY && chatMode && !publicResearch;
+  const isFirewallView = Boolean(publicResearch && section === "firewall");
   return (
     <div
       className="norway-commerce"
       data-testid="norway-purchasing-conversation"
+      style={
+        isFirewallView ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined
+      }
     >
       <aside className="norway-overview">
         {publicResearch && judgeSandboxSession && (
@@ -1727,6 +1731,7 @@ function PurchasingConversation({
           </>
         )}
       </div>
+      {!isFirewallView && (
       <aside
         className="norway-policy-rail"
         aria-label="Independent policy and recorded activity"
@@ -1998,6 +2003,7 @@ function PurchasingConversation({
           )}
         </section>
       </aside>
+      )}
     </div>
   );
 }
