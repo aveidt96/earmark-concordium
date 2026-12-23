@@ -10785,6 +10785,20 @@ Checks and limitations:
 - `git diff --stat` confirmed only `web/src/components/v2-operator-panels.tsx` and `HANDOFF-PAYPAL.md` modified; zero API/lib/DB/CSS changes.
 - `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `fix/v2.1-execute-layout`.
 
+### 2026-12-23 — Remove right sidebar cards so Firewall Control Center spans full width (`fix/v2.1-execute-layout`)
+
+Request: Remove the two right-hand sidebar cards next to the Operator Control Center (`Policy checks`: `Earmark cap check` / `Merchant allowlist` / `Multi-rail gas policy` and `Private by design`) and expand the Firewall Control Center to full width on existing branch `fix/v2.1-execute-layout` (`173c3b3b1a325a9a1d7f986980b692cb956781c1`) without touching `main`, tags `v2.0.1`/`v2.1.0`, `backup/*` branches, API routes, lib files, or `database/`.
+
+Changes:
+- `web/src/components/paypal-agent-console.tsx`: added `isFirewallView = Boolean(publicResearch && section === "firewall")`; collapsed `.norway-commerce` to `gridTemplateColumns: "minmax(0, 1fr)"` on the Firewall view and omitted `<aside className="norway-policy-rail">` (removing both the policy-check summary card and `Private by design` card) so the Operator Control Center uses the full available width on desktop and mobile while keeping `/ai` intact.
+- `HANDOFF-PAYPAL.md`: appended this dated note.
+
+Checks and limitations:
+- Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` check passed on `web/src/components/paypal-agent-console.tsx`.
+- `git diff --stat` confirmed only `web/src/components/paypal-agent-console.tsx` and `HANDOFF-PAYPAL.md` modified; zero API/lib/DB/CSS changes.
+- `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `fix/v2.1-execute-layout`.
+
+
 
 
 
