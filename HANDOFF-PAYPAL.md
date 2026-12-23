@@ -10824,3 +10824,23 @@ Checks and limitations:
 
 
 
+### 2026-12-23 — Declutter Demo Screen & Home Firewall UI (`fix/v2.1-declutter-preview`)
+
+Request: Declutter the Earmark home page and Interactive Demo screen on a new preview branch `fix/v2.1-declutter-preview` off `fix/v2.1-landing-polish` (`567506337503474ad0c7642b17de7dd644823142`), preserving existing colors, fonts, branding, the 3-step demo sequence, the Verify-it-yourself proof, and all policy/payment/mismatch/approval logic (UI-only; zero changes under `web/src/app/api/`, `web/src/lib/`, `database/`, `main`, tags `v2.0.1`/`v2.1.0`, or `backup/*` branches).
+
+Changes:
+- `web/src/components/paypal-agent-console.tsx`: constrained the Firewall view container (`.norway-commerce` when `isFirewallView`) to `maxWidth: "1100px"` centered horizontally with `28px` vertical section spacing while preserving the hero headline/subline, sole primary **Try Interactive Demo** CTA, **Verify it yourself** section, and **Technical details** disclosure.
+- `web/src/components/v2-operator-panels.tsx`:
+  - Shortened Demo mode banner copy to *"Demo mode: no real funds or on-chain transactions."* while keeping **Run 30s Demo Sequence**, **Reset Demo**, **Exit Demo**, and the 3-step cards intact.
+  - Replaced the old mandate pill strip, 3 rail cards, and Payment Rail dropdown in Tab 1 with 2 selectable side-by-side **USDC** (Base Sepolia) and **CCD** (Concordium Testnet) balance cards, a subtle underlined **Create / Rotate mandate** link, and a compact **x402 / Direct transfer** toggle shown when CCD is selected.
+  - Showed the mandate currency status banner only when a currency mismatch is active.
+  - Flattened the Execute form (no nested box-in-box framing): side-by-side **Recipient** (with inline `✓` indicator when valid) and **Amount** (showing human-readable `Available X`, zero raw `microCCD`/`microUSDC` text) on desktop, collapsible **+ Add memo** field, and **Require human approval** checkbox.
+  - Moved full rail IDs, networks, contract/agent addresses + BaseScan link, and capability tags into a collapsed `<details>` **Rail details** disclosure at the bottom of Tab 1.
+  - Converted `#judge-panel` into a collapsed `<details>` **Test tools** disclosure housing **Allow mismatch** (+ mandate override pills when enabled), **Test unapproved recipient** / **Valid demo recipient** presets, idempotency key + **New key** rotation, and the `/judge` sandbox link.
+- `HANDOFF-PAYPAL.md`: appended this dated entry.
+
+Checks and limitations:
+- Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` checks passed on `web/src/components/paypal-agent-console.tsx` and `web/src/components/v2-operator-panels.tsx`.
+- Static declaration usage check confirmed zero unused variables/helpers in `web/src/components/v2-operator-panels.tsx`.
+- Verified zero occurrences of `EU AI Act Art. 14` in both files, zero `microCCD`/`microUSDC` strings in `web/src/components/v2-operator-panels.tsx`, and zero diff under `web/src/app/api/`, `web/src/lib/`, and `database/`.
+- `node_modules` is not installed in this VM; full TypeScript + Next.js build verified via Vercel Preview on `fix/v2.1-declutter-preview`.
