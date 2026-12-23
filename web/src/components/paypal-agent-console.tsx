@@ -95,6 +95,8 @@ function PurchasingConversation({
   const [balance, setBalance] = useState<EarmarkBalanceSnapshot | null>(null);
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [judgeSandboxSession, setJudgeSandboxSession] = useState(false);
+  const [demoModeActive, setDemoModeActive] = useState(false);
+  const [copiedProofCurl, setCopiedProofCurl] = useState(false);
   const [walletNote, setWalletNote] = useState("");
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
@@ -591,14 +593,14 @@ function PurchasingConversation({
               {publicResearch
                 ? section === "ai"
                   ? "Earmark AI"
-                  : "Spending firewall for AI agents"
+                  : "Your agent can't overspend, even if the model is tricked."
                 : "Policy Firewall"}
             </h1>
             <p>
               {publicResearch
                 ? section === "ai"
                   ? "Gemini research, Concordium x402 tool chains, and policy-gated agent checkout."
-                  : "Currency-isolated mandates, EIP-55 allowlists, CIS-8004 accountability, and EU AI Act Art. 14 human approval."
+                  : "Set budgets, allowlists and human approval, enforced outside the AI."
                 : PUBLIC_DEMO_ONLY
                   ? "Try a controlled purchase with synthetic offers and real policy checks."
                   : "Compare synthetic offers under policy or evaluate real multi-rail guardrails."}
@@ -606,35 +608,94 @@ function PurchasingConversation({
             {publicResearch && (
               <div
                 style={{
-                  display: "inline-flex",
+                  display: "flex",
                   alignItems: "center",
                   flexWrap: "wrap",
-                  gap: "6px",
-                  marginTop: "8px",
+                  gap: "10px 12px",
+                  marginTop: "14px",
                 }}
               >
                 {section === "firewall" ? (
-                  <a
-                    href="https://sepolia.basescan.org/tx/0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      fontFamily: "var(--font-mono)",
-                      fontSize: "11px",
-                      fontWeight: 500,
-                      color: "#0b6b4f",
-                      background: "#ddf3ea",
-                      border: "1px solid #a8dfc8",
-                      borderRadius: "999px",
-                      padding: "3px 10px",
-                      textDecoration: "none",
-                    }}
-                  >
-                    <span>v2.0.1 Live Base Sepolia USDC Proof · 0xe43a...3d6ad ↗</span>
-                  </a>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof window !== "undefined") {
+                          window.dispatchEvent(
+                            new CustomEvent("earmark:start-demo"),
+                          );
+                        }
+                      }}
+                      style={{
+                        background: "#0d131a",
+                        color: "#fff",
+                        border: "1px solid #0d131a",
+                        borderRadius: "12px",
+                        padding: "10px 18px",
+                        fontSize: "14px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Try Interactive Demo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWalletOpen((open) => !open)}
+                      style={{
+                        background: "#fff",
+                        color: "#11161c",
+                        border: "1px solid #d5d8d0",
+                        borderRadius: "12px",
+                        padding: "10px 16px",
+                        fontSize: "14px",
+                        fontWeight: 500,
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {walletAddress ? "Manage Wallet" : "Connect Wallet"}
+                    </button>
+                    <div
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "12px",
+                        marginLeft: "4px",
+                        fontSize: "12.5px",
+                      }}
+                    >
+                      <a
+                        href="#technical-details"
+                        style={{
+                          color: "#5b6470",
+                          textDecoration: "underline",
+                          textUnderlineOffset: "3px",
+                        }}
+                      >
+                        Technical details
+                      </a>
+                      <a
+                        href="#judge-panel"
+                        onClick={() => {
+                          if (typeof window !== "undefined") {
+                            window.dispatchEvent(
+                              new CustomEvent("earmark:open-judge-panel"),
+                            );
+                          }
+                        }}
+                        style={{
+                          color: "#5b6470",
+                          textDecoration: "underline",
+                          textUnderlineOffset: "3px",
+                        }}
+                      >
+                        Judge Panel
+                      </a>
+                    </div>
+                  </>
                 ) : (
                   <Link
                     href="/"
@@ -671,12 +732,14 @@ function PurchasingConversation({
               position: "relative",
             }}
           >
-            <ConcordiumAgentBadge
-              concordiumAgentId={agentIdDisplay}
-              agentAddress={balance?.agentAddress}
-              rails={audit?.rails}
-              className="concordium-cis-badge max-w-full flex-wrap break-all"
-            />
+            {!isFirewallView && (
+              <ConcordiumAgentBadge
+                concordiumAgentId={agentIdDisplay}
+                agentAddress={balance?.agentAddress}
+                rails={audit?.rails}
+                className="concordium-cis-badge max-w-full flex-wrap break-all"
+              />
+            )}
             <button
               type="button"
               className="concordium-wallet-trigger"
@@ -1274,11 +1337,14 @@ function PurchasingConversation({
             </span>
           </div>
         )}
+        {(!isFirewallView || Boolean(walletAddress) || demoModeActive) && (
         <section
           className="norway-budget"
           aria-label={
             publicResearch
-              ? "Earmark Balance"
+              ? demoModeActive && !walletAddress
+                ? "Simulated Demo Budget"
+                : "Earmark Balance"
               : chatMode
                 ? judgeSandbox
                   ? "Synthetic judge policy budget"
@@ -1289,7 +1355,9 @@ function PurchasingConversation({
           <div className="norway-card-heading">
             <h3>
               {publicResearch
-                ? "EARMARK BALANCE"
+                ? demoModeActive && !walletAddress
+                  ? "SIMULATION (RUNS IN YOUR BROWSER)"
+                  : "EARMARK BALANCE"
                 : judgeSandbox
                   ? "SYNTHETIC JUDGE POLICY"
                   : chatMode
@@ -1321,9 +1389,11 @@ function PurchasingConversation({
                 }
               >
                 {publicResearch
-                  ? walletAddress
-                    ? "Policy Firewall Ready"
-                    : "Wallet Locked"
+                  ? demoModeActive && !walletAddress
+                    ? "Browser Simulation"
+                    : walletAddress
+                      ? "Policy Firewall Ready"
+                      : "Wallet Locked"
                   : chatMode
                     ? "Evaluation only"
                     : "Completed"}
@@ -1333,27 +1403,33 @@ function PurchasingConversation({
           {publicResearch ? (
             <div className="norway-budget-main">
               <strong>
-                {!walletAddress
-                  ? "0.0000 CCD"
-                  : isEvmSession
-                    ? "Base Sepolia USDC"
-                    : availableAllowanceMicroCcd !== null
-                      ? formatCcdFromMicro(availableAllowanceMicroCcd)
-                      : "Loading…"}
-                {!walletAddress ? (
+                {demoModeActive && !walletAddress
+                  ? "10.00 USDC"
+                  : !walletAddress
+                    ? "0.0000 CCD"
+                    : isEvmSession
+                      ? "Base Sepolia USDC"
+                      : availableAllowanceMicroCcd !== null
+                        ? formatCcdFromMicro(availableAllowanceMicroCcd)
+                        : "Loading…"}
+                {demoModeActive && !walletAddress ? (
+                  <span> · 2.50 CCD demo caps</span>
+                ) : !walletAddress ? (
                   <span> 0 microCCD</span>
                 ) : isEvmSession ? (
-                  <span> EVM SIWE Session</span>
+                  <span> Connected EVM Wallet</span>
                 ) : availableAllowanceMicroCcd !== null ? (
                   <span> {availableAllowanceMicroCcd} microCCD</span>
                 ) : null}
               </strong>
               <p>
-                {isEvmSession
-                  ? "EVM wallet authenticated via EIP-4361 (SIWE). Create and manage Base Sepolia USDC mandates in the Firewall Control Center below."
-                  : walletAddress
-                    ? "Concordium CCD allowance governed by Neon mandates. Switch rails below for Base Sepolia USDC."
-                    : "Connect an EVM Wallet (SIWE) or Concordium Wallet to unlock your vault."}
+                {demoModeActive && !walletAddress
+                  ? "Simulation (runs in your browser) — local browser memory only. No wallet connected and no real funds move."
+                  : isEvmSession
+                    ? "Connected via EVM wallet. Create and manage Base Sepolia USDC spending rules below."
+                    : walletAddress
+                      ? "Concordium CCD allowance governed by server-enforced mandates. Switch rails below for Base Sepolia USDC."
+                      : "Connect a wallet to unlock your vault."}
               </p>
               {rotateOpen && walletAddress && !judgeSandboxSession && !isEvmSession && (
                 <div
@@ -1568,15 +1644,445 @@ function PurchasingConversation({
             </>
           )}
         </section>
+        )}
       </aside>
       <div className="norway-chat-panel">
         {publicResearch && section === "firewall" ? (
-          <V2OperatorControlCenter
-            authenticated={Boolean(walletAddress)}
-            isJudgeSandbox={judgeSandboxSession}
-            onPaymentSettled={refreshAudit}
-            onRequestConnect={() => setWalletOpen(true)}
-          />
+          <div style={{ display: "grid", gap: "20px" }}>
+            {/* 2. DEMO */}
+            <div id="demo-section">
+              <V2OperatorControlCenter
+                authenticated={Boolean(walletAddress)}
+                isJudgeSandbox={judgeSandboxSession}
+                onPaymentSettled={refreshAudit}
+                onRequestConnect={() => setWalletOpen(true)}
+                onDemoModeChange={setDemoModeActive}
+              />
+            </div>
+
+            {/* 3. HOW IT WORKS */}
+            <section
+              id="how-it-works"
+              aria-label="How Earmark works"
+              style={{
+                background: "#fff",
+                border: "1px solid #e4e6e0",
+                borderRadius: "20px",
+                padding: "20px",
+                display: "grid",
+                gap: "14px",
+                color: "#11161c",
+              }}
+            >
+              <div>
+                <h2
+                  style={{
+                    margin: 0,
+                    fontSize: "12px",
+                    fontFamily: "var(--font-mono)",
+                    letterSpacing: "0.06em",
+                    textTransform: "uppercase",
+                    color: "#5b6470",
+                  }}
+                >
+                  How it works
+                </h2>
+                <p
+                  style={{
+                    margin: "4px 0 0",
+                    fontSize: "14px",
+                    color: "#11161c",
+                    fontWeight: 500,
+                  }}
+                >
+                  Hard spending rules live on the server — never inside the AI
+                  prompt.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {[
+                  {
+                    step: "01",
+                    title: "Set spending rules outside the AI",
+                    body: "Define budget caps, per-transaction limits, and approved recipients in a server-side policy database. The AI model never holds signing keys.",
+                  },
+                  {
+                    step: "02",
+                    title: "Check every payment before signing",
+                    body: "Every agent request is validated deterministically against the active budget and allowlist. Violations fail closed before any transaction is signed.",
+                  },
+                  {
+                    step: "03",
+                    title: "Hold risky spend for human approval",
+                    body: "Payments flagged for Human-in-the-loop approval pause without moving funds until a human operator approves or rejects the exact payload.",
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.step}
+                    style={{
+                      padding: "14px",
+                      borderRadius: "14px",
+                      border: "1px solid #e4e6e0",
+                      background: "#f9f9f7",
+                      display: "grid",
+                      gap: "6px",
+                      alignContent: "start",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "11px",
+                        fontWeight: 600,
+                        color: "#0b6b4f",
+                      }}
+                    >
+                      STEP {item.step}
+                    </span>
+                    <strong style={{ fontSize: "13.5px", color: "#11161c" }}>
+                      {item.title}
+                    </strong>
+                    <p
+                      style={{
+                        margin: 0,
+                        fontSize: "12.5px",
+                        lineHeight: 1.5,
+                        color: "#5b6470",
+                      }}
+                    >
+                      {item.body}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* 4. PROOF — VERIFY IT YOURSELF */}
+            <section
+              id="proof-section"
+              aria-label="Live proof and Verify it yourself"
+              style={{
+                background: "#fff",
+                border: "1px solid #e4e6e0",
+                borderRadius: "20px",
+                padding: "20px",
+                display: "grid",
+                gap: "14px",
+                color: "#11161c",
+              }}
+            >
+              <div>
+                <h2
+                  style={{
+                    margin: 0,
+                    fontSize: "12px",
+                    fontFamily: "var(--font-mono)",
+                    letterSpacing: "0.06em",
+                    textTransform: "uppercase",
+                    color: "#5b6470",
+                  }}
+                >
+                  Proof · Verify it yourself
+                </h2>
+                <p
+                  style={{
+                    margin: "4px 0 0",
+                    fontSize: "14px",
+                    color: "#11161c",
+                    fontWeight: 500,
+                  }}
+                >
+                  Inspect a live on-chain settlement on the left, or hit the
+                  live production server from your terminal on the right.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div
+                  style={{
+                    padding: "14px",
+                    borderRadius: "14px",
+                    border: "1px solid #a8dfc8",
+                    background: "#f4fbf8",
+                    display: "grid",
+                    gap: "8px",
+                    alignContent: "start",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: "8px",
+                    }}
+                  >
+                    <strong style={{ fontSize: "13px", color: "#0b6b4f" }}>
+                      Live Base Sepolia USDC Settlement (v2.0.1)
+                    </strong>
+                    <span
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "10.5px",
+                        fontWeight: 600,
+                        color: "#0b6b4f",
+                        background: "#ddf3ea",
+                        border: "1px solid #a8dfc8",
+                        borderRadius: "999px",
+                        padding: "2px 8px",
+                      }}
+                    >
+                      CONFIRMED · 0x1
+                    </span>
+                  </div>
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: "12.5px",
+                      lineHeight: 1.5,
+                      color: "#11161c",
+                    }}
+                  >
+                    <code>0.100000 USDC</code> settled on Base Sepolia (block{" "}
+                    <code>74702726</code>) after pausing for Human-in-the-loop
+                    approval and matching the server policy ledger.
+                  </p>
+                  <a
+                    href="https://sepolia.basescan.org/tx/0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      color: "#0b6b4f",
+                      textDecoration: "underline",
+                      wordBreak: "break-all",
+                    }}
+                  >
+                    View 0xe43a0a65...da3d6ad on BaseScan ↗
+                  </a>
+                </div>
+
+                <div
+                  style={{
+                    padding: "14px",
+                    borderRadius: "14px",
+                    border: "1px solid #e4e6e0",
+                    background: "#f9f9f7",
+                    display: "grid",
+                    gap: "8px",
+                    alignContent: "start",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: "8px",
+                    }}
+                  >
+                    <strong style={{ fontSize: "13px", color: "#11161c" }}>
+                      Verify live server rejection (zero auth)
+                    </strong>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cmd =
+                          'curl -i -sS -X POST https://earmark-concordium.vercel.app/api/auth/mcp-token \\\n  -H "Origin: https://evil.example.com"';
+                        if (typeof navigator !== "undefined" && navigator.clipboard) {
+                          void navigator.clipboard
+                            .writeText(cmd)
+                            .then(() => {
+                              setCopiedProofCurl(true);
+                              setTimeout(() => setCopiedProofCurl(false), 2000);
+                            })
+                            .catch(() => {});
+                        }
+                      }}
+                      style={{
+                        background: "#fff",
+                        color: "#11161c",
+                        border: "1px solid #d5d8d0",
+                        borderRadius: "7px",
+                        padding: "3px 9px",
+                        fontSize: "11px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {copiedProofCurl ? "Copied!" : "Copy curl"}
+                    </button>
+                  </div>
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: "10px",
+                      borderRadius: "8px",
+                      border: "1px solid #e4e6e0",
+                      background: "#fff",
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "11px",
+                      lineHeight: 1.45,
+                      overflowX: "auto",
+                      color: "#11161c",
+                    }}
+                  >
+                    {`curl -i -sS -X POST https://earmark-concordium.vercel.app/api/auth/mcp-token \\
+  -H "Origin: https://evil.example.com"`}
+                  </pre>
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: "11.5px",
+                      lineHeight: 1.45,
+                      color: "#5b6470",
+                    }}
+                  >
+                    Returns <strong style={{ color: "#b3261e" }}>HTTP 403</strong>{" "}
+                    <code>{`{"error":"INVALID_ORIGIN"}`}</code> — proves the live
+                    server enforces a fail-closed same-origin boundary and blocks
+                    untrusted cross-origin requests from minting agent tokens.
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* 5. TECHNICAL DETAILS */}
+            <section
+              id="technical-details"
+              aria-label="Technical details"
+              style={{
+                background: "#fff",
+                border: "1px solid #e4e6e0",
+                borderRadius: "20px",
+                padding: "18px 20px",
+                color: "#11161c",
+              }}
+            >
+              <details>
+                <summary
+                  style={{
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                    listStyle: "none",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    color: "#11161c",
+                  }}
+                >
+                  <span>
+                    Technical details (CIS-8004, EIP-55, SIWE, microCCD &amp; MCP)
+                  </span>
+                  <span
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "11px",
+                      color: "#5b6470",
+                    }}
+                  >
+                    Expand / Collapse
+                  </span>
+                </summary>
+                <div
+                  style={{
+                    marginTop: "14px",
+                    paddingTop: "14px",
+                    borderTop: "1px solid #eceee8",
+                    display: "grid",
+                    gap: "12px",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: "10px",
+                    }}
+                  >
+                    <ConcordiumAgentBadge
+                      concordiumAgentId={agentIdDisplay}
+                      agentAddress={balance?.agentAddress}
+                      rails={audit?.rails}
+                      className="concordium-cis-badge max-w-full flex-wrap break-all"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof window !== "undefined") {
+                          window.dispatchEvent(
+                            new CustomEvent("earmark:open-firewall-tab", {
+                              detail: { tab: "mcp" },
+                            }),
+                          );
+                        }
+                      }}
+                      style={{
+                        background: "#f3f4f1",
+                        color: "#11161c",
+                        border: "1px solid #d5d8d0",
+                        borderRadius: "999px",
+                        padding: "7px 13px",
+                        fontSize: "12px",
+                        fontWeight: 500,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Open MCP Agent Quickstart →
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div
+                      style={{
+                        padding: "12px",
+                        borderRadius: "12px",
+                        border: "1px solid #e4e6e0",
+                        background: "#f9f9f7",
+                        fontSize: "12px",
+                        lineHeight: 1.5,
+                        color: "#5b6470",
+                      }}
+                    >
+                      <strong style={{ color: "#11161c", display: "block", marginBottom: "4px" }}>
+                        Protocol &amp; Identity Guarantees
+                      </strong>
+                      Verified agent identity via <code>CIS-8004</code> on Concordium
+                      Testnet (optional for sign-in). Dual-wallet sessions support{" "}
+                      <code>EIP-4361 (SIWE)</code> with atomic DB nonce replay checks
+                      and Concordium wallet signing. EVM recipients enforce strict{" "}
+                      <code>EIP-55</code> checksums.
+                    </div>
+                    <div
+                      style={{
+                        padding: "12px",
+                        borderRadius: "12px",
+                        border: "1px solid #e4e6e0",
+                        background: "#f9f9f7",
+                        fontSize: "12px",
+                        lineHeight: 1.5,
+                        color: "#5b6470",
+                      }}
+                    >
+                      <strong style={{ color: "#11161c", display: "block", marginBottom: "4px" }}>
+                        Ledger Accounting &amp; MCP Transport
+                      </strong>
+                      Exact integer minor-unit accounting (<code>microCCD</code> and{" "}
+                      <code>microUSDC</code>, 6 decimals) with <code>neon-policy-v1</code>{" "}
+                      idempotency (<code>request_id</code>) and Streamable HTTP MCP at{" "}
+                      <code>/api/mcp</code> using scoped 24h <code>mcp-agent</code>{" "}
+                      tokens that cannot self-approve.
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </section>
+          </div>
         ) : (
           <>
             {!publicResearch && (
@@ -1997,7 +2503,7 @@ function PurchasingConversation({
           </p>
           {!publicResearch && (
             <p>
-              Owner authorization and EU AI Act Art. 14 step-up approval remain
+              Owner authorization and Human-in-the-loop approval remain
               mandatory.
             </p>
           )}

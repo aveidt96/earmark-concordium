@@ -10798,6 +10798,27 @@ Checks and limitations:
 - `git diff --stat` confirmed only `web/src/components/paypal-agent-console.tsx` and `HANDOFF-PAYPAL.md` modified; zero API/lib/DB/CSS changes.
 - `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `fix/v2.1-execute-layout`.
 
+### 2026-12-23 — Landing Page & UX Polish (10 items in 2 commits on `fix/v2.1-landing-polish`)
+
+Request: Implement all 10 landing page & UX polish fixes on a new branch `fix/v2.1-landing-polish` off `main` (`cbbc5a2485e008eb9318afdfb8f0fa78debae5eb`) in two clean commits, touching UI components + handoff only (zero changes under `web/src/app/api/`, `web/src/lib/`, `database/`, tags, or `backup/*` branches).
+
+Changes:
+- **Commit 1 (`fix(ui): rewrite hero, promote demo CTA, hide zero balance, and reorder landing page`):**
+  - `web/src/components/paypal-agent-console.tsx`: (#1) rewrote hero headline to *"Your agent can't overspend, even if the model is tricked."* and subline to *"Set budgets, allowlists and human approval, enforced outside the AI."*; (#2) made **Try Interactive Demo** the sole primary CTA under the hero and demoted **Connect Wallet** to secondary alongside subtle **Technical details** and **Judge Panel** jump links; (#6) replaced remaining `EU AI Act Art. 14` UI copy with `Human-in-the-loop approval`; (#7) moved `CIS-8004` badge and `EIP-55` / `SIWE` / `microCCD` / MCP technical specs out of the top fold into a collapsible `#technical-details` section; (#9) hid the `Wallet Locked` / `0.0000` balance card until a real wallet connects or Interactive Demo Mode is active; (#10) ordered landing sections top-to-bottom as Hero -> Demo -> How it works -> Proof -> Technical details.
+  - `web/src/components/v2-operator-panels.tsx`: (#4) labeled Interactive Demo Mode explicitly as *"Simulation (runs in your browser)"*; (#6) replaced all `EU AI Act Art. 14` / `Article 14` UI copy with `Human-in-the-loop approval`; (#7) cleaned top-fold header jargon and wired `earmark:start-demo` + `onDemoModeChange`.
+  - `web/src/components/public-paypal-pages.tsx`: (#6) replaced `EU AI Act Art. 14 step-up approvals` with `Human-in-the-loop approvals`.
+- **Commit 2 (`feat(ui): add 3-step demo sequence, verify-it-yourself curl proof, and Judge Panel`):**
+  - `web/src/components/v2-operator-panels.tsx`: (#3) added one-click **Run 30s Demo Sequence** inside Interactive Demo Mode stepping cleanly through (1) Payment allowed (`200`, `sim_tx_...`), (2) Payment blocked (`403 UNAPPROVED_MERCHANT`, `$0.00` deducted), and (3) Payment held for approval (`202 PENDING_APPROVAL` in the Human-in-the-loop approval queue); (#8) moved `Allow mismatch`, idempotency key / `New key` rotation, and `/judge` sandbox instructions out of the main Execute / Control Center view into a collapsible `#judge-panel` section linked from the hero.
+  - `web/src/components/paypal-agent-console.tsx`: (#5) added side-by-side **Proof · Verify it yourself** cards pairing the preserved `v2.0.1` Base Sepolia USDC settlement tx (`0xe43a0a65...da3d6ad`) with a copy-paste live `curl` check (`POST /api/auth/mcp-token -H "Origin: https://evil.example.com"`) honestly labeled as returning `HTTP 403 {"error":"INVALID_ORIGIN"}` (same-origin boundary, zero auth required).
+  - `HANDOFF-PAYPAL.md`: appended this dated entry.
+
+Checks and limitations:
+- Live verified the #5 `curl` command against `https://earmark-concordium.vercel.app/api/auth/mcp-token`: returned `HTTP/2 403` with `{"error":"INVALID_ORIGIN"}`.
+- Node 22 delimiter balance + pre-JSX `stripTypeScriptTypes` checks passed on all modified `.tsx` files across both commits.
+- Confirmed zero diff under `web/src/app/api/`, `web/src/lib/`, and `database/`.
+- `node_modules` is not installed in this VM; full TypeScript + Next.js compilation verified via Vercel Preview on `fix/v2.1-landing-polish`.
+
+
 
 
 
