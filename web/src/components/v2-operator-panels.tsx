@@ -34,11 +34,6 @@ interface RailCapability {
   agentExplorerUrl?: string | null;
 }
 
-const V201_PROOF_TX_HASH =
-  "0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad";
-const V201_PROOF_TX_URL = `https://sepolia.basescan.org/tx/${V201_PROOF_TX_HASH}`;
-const V201_PROOF_TX_LABEL = "0xe43a...3d6ad";
-
 interface ApprovalItem {
   id: string;
   requestId: string;
@@ -205,11 +200,13 @@ export function V2OperatorControlCenter({
   isJudgeSandbox,
   onPaymentSettled,
   onRequestConnect,
+  onDemoModeChange,
 }: {
   authenticated: boolean;
   isJudgeSandbox: boolean;
   onPaymentSettled?: () => void;
   onRequestConnect?: () => void;
+  onDemoModeChange?: (active: boolean) => void;
 }) {
   const [activeTab, setActiveTab] = useState<"rails" | "approvals" | "mcp">(
     "rails",
@@ -407,14 +404,26 @@ export function V2OperatorControlCenter({
         scrollToControlCenter();
       }
     };
+    const handleStartDemo = () => {
+      enterDemoMode();
+      document
+        .getElementById("demo-section")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
     syncFromHash();
     window.addEventListener("hashchange", syncFromHash);
     window.addEventListener("earmark:open-firewall-tab", handleOpenTab);
+    window.addEventListener("earmark:start-demo", handleStartDemo);
     return () => {
       window.removeEventListener("hashchange", syncFromHash);
       window.removeEventListener("earmark:open-firewall-tab", handleOpenTab);
+      window.removeEventListener("earmark:start-demo", handleStartDemo);
     };
   }, []);
+
+  useEffect(() => {
+    onDemoModeChange?.(demoMode);
+  }, [demoMode, onDemoModeChange]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1222,7 +1231,9 @@ export function V2OperatorControlCenter({
               textTransform: "uppercase",
             }}
           >
-            v2 Firewall &amp; Operator Control Center
+            {demoMode
+              ? "Interactive Demo · Simulation (runs in your browser)"
+              : "Spend Control Firewall"}
           </h3>
           <p
             style={{
@@ -1231,8 +1242,8 @@ export function V2OperatorControlCenter({
               color: "#5b6470",
             }}
           >
-            Multi-rail execution, EU AI Act Art. 14 step-up approvals, and
-            external MCP agent onboarding.
+            Test budgets, merchant allowlists, and Human-in-the-loop approval
+            enforced outside the AI.
           </p>
         </div>
         <div
@@ -1243,37 +1254,22 @@ export function V2OperatorControlCenter({
             gap: "6px",
           }}
         >
-          <a
-            href={V201_PROOF_TX_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Verified v2.0.1 live Base Sepolia USDC settlement on BaseScan"
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              fontWeight: 500,
-              color: "#0b6b4f",
-              background: "#ddf3ea",
-              border: "1px solid #a8dfc8",
-              borderRadius: "999px",
-              padding: "3px 10px",
-              textDecoration: "none",
-            }}
-          >
-            v2.0.1 Proof {V201_PROOF_TX_LABEL} ↗
-          </a>
           <span
             style={{
               fontFamily: "var(--font-mono)",
               fontSize: "11px",
-              color: "#5b6470",
-              background: "#f3f4f1",
-              border: "1px solid #e4e6e0",
+              color: demoMode ? "#7a4e0c" : "#5b6470",
+              background: demoMode ? "#fff4db" : "#f3f4f1",
+              border: demoMode ? "1px solid #e0b45c" : "1px solid #e4e6e0",
               borderRadius: "999px",
               padding: "3px 10px",
             }}
           >
-            {demoMode ? "sim-policy-v1" : "neon-policy-v1"}
+            {demoMode
+              ? "Simulation (runs in your browser)"
+              : authenticated
+                ? "Live server enforcement"
+                : "Ready"}
           </span>
         </div>
       </div>
@@ -1298,11 +1294,9 @@ export function V2OperatorControlCenter({
           }}
         >
           <span>
-            <strong style={{ fontFamily: "var(--font-mono)" }}>
-              SIMULATED DEMO MODE
-            </strong>{" "}
-            — local browser memory only, no wallet, no Neon writes, no real
-            funds or on-chain tx.
+            <strong>Simulation (runs in your browser)</strong> — local browser
+            memory only. No wallet, no server writes, and no real funds or
+            on-chain transactions.
           </span>
           <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
             <button
@@ -1356,20 +1350,20 @@ export function V2OperatorControlCenter({
         >
           <div style={{ display: "grid", gap: "2px" }}>
             <strong style={{ fontSize: "12.5px", color: "#11161c" }}>
-              No wallet connected? Test the firewall right now.
+              Simulation (runs in your browser) — try it without a wallet
             </strong>
             <span style={{ fontSize: "12px", color: "#5b6470" }}>
-              Try currency-isolated USDC &amp; CCD mandates, 403 blocks, and
-              Step-Up Approve/Reject in local browser memory.
+              Test allowed payments, blocked recipients, and Human-in-the-loop
+              approval locally in your browser.
             </span>
           </div>
           <button
             type="button"
             onClick={enterDemoMode}
             style={{
-              background: "#0d131a",
-              color: "#fff",
-              border: "1px solid #0d131a",
+              background: "#fff",
+              color: "#11161c",
+              border: "1px solid #d5d8d0",
               borderRadius: "10px",
               padding: "7px 13px",
               fontSize: "12px",
@@ -1378,7 +1372,7 @@ export function V2OperatorControlCenter({
               whiteSpace: "nowrap",
             }}
           >
-            Try Interactive Demo (no wallet)
+            Start Browser Simulation
           </button>
         </div>
       ) : isJudgeSandbox ? (
@@ -1399,8 +1393,8 @@ export function V2OperatorControlCenter({
           }}
         >
           <span>
-            Want to test USDC mandates &amp; Step-Up Approve/Reject without
-            Judge Sandbox read-only locks or spending Testnet CCD?
+            Want to test budget blocks and Human-in-the-loop approval without
+            sandbox read-only locks?
           </span>
           <button
             type="button"
@@ -1417,7 +1411,7 @@ export function V2OperatorControlCenter({
               whiteSpace: "nowrap",
             }}
           >
-            Try Interactive Demo (no wallet)
+            Start Browser Simulation
           </button>
         </div>
       ) : null}
@@ -2569,7 +2563,7 @@ export function V2OperatorControlCenter({
                         </span>
                       )}
                       <strong>
-                        PENDING_APPROVAL (202) · EU AI Act Art. 14 Step-Up Queued
+                        PENDING_APPROVAL (202) · Held for Human-in-the-loop approval
                       </strong>
                     </div>
                     <span>
@@ -2596,7 +2590,7 @@ export function V2OperatorControlCenter({
                           cursor: "pointer",
                         }}
                       >
-                        View in Step-Up Approvals Queue →
+                        Review in Human-in-the-loop approval queue →
                       </button>
                     </div>
                   </div>
@@ -2626,7 +2620,7 @@ export function V2OperatorControlCenter({
         </div>
       )}
 
-      {/* TAB 2: STEP-UP APPROVALS QUEUE */}
+      {/* TAB 2: HUMAN-IN-THE-LOOP APPROVALS QUEUE */}
       {activeTab === "approvals" && (
         <div style={{ display: "grid", gap: "10px" }}>
           <div
@@ -2640,8 +2634,8 @@ export function V2OperatorControlCenter({
           >
             <span style={{ fontSize: "12.5px", color: "#5b6470" }}>
               {demoMode
-                ? "Simulated EU AI Act Article 14 human oversight queue (local browser memory only)."
-                : "EU AI Act Article 14 human oversight queue (15-min default TTL)."}
+                ? "Simulation (runs in your browser) — Human-in-the-loop approval queue."
+                : "Human-in-the-loop approval queue (15-min default TTL)."}
             </span>
             {!demoMode && (
               <button

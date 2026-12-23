@@ -211,7 +211,7 @@ const statusPages = {
   ],
   policy: [
     "Policies & Guardrails",
-    "Every agent payment is validated pre-sign against currency isolation, EIP-55/Base58 allowlists, mandate caps, and EU AI Act Art. 14 step-up approvals.",
+    "Every agent payment is validated pre-sign against currency isolation, allowlists, mandate caps, and Human-in-the-loop approvals.",
   ],
 } as const;
 
