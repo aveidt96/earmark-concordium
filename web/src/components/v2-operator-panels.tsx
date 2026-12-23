@@ -1551,10 +1551,11 @@ export function V2OperatorControlCenter({
                   </span>
                 )}
                 <label
+                  className="inline-flex items-center gap-1.5"
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
-                    gap: "5px",
+                    gap: "6px",
                     fontSize: "11px",
                     color: "#5b6470",
                     cursor: "pointer",
@@ -1562,8 +1563,20 @@ export function V2OperatorControlCenter({
                 >
                   <input
                     type="checkbox"
+                    className="shrink-0"
                     checked={allowMismatch}
                     onChange={(e) => setAllowMismatch(e.target.checked)}
+                    style={{
+                      width: "15px",
+                      height: "15px",
+                      minWidth: "15px",
+                      margin: 0,
+                      padding: 0,
+                      flexShrink: 0,
+                      accentColor: "#0d131a",
+                      boxShadow: "none",
+                      cursor: "pointer",
+                    }}
                   />
                   <span>Allow mismatch (test 403 block)</span>
                 </label>
@@ -2327,22 +2340,10 @@ export function V2OperatorControlCenter({
               )}
             </div>
 
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: "10px 14px",
-              }}
-            >
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <label
+                className="flex items-center gap-2 min-w-0"
                 style={{
-                  flex: "1 1 240px",
-                  minWidth: 0,
-                  display: "inline-flex",
-                  alignItems: "flex-start",
-                  gap: "8px",
                   fontSize: "12px",
                   lineHeight: 1.4,
                   color: "#11161c",
@@ -2351,11 +2352,22 @@ export function V2OperatorControlCenter({
               >
                 <input
                   type="checkbox"
+                  className="shrink-0"
                   checked={requireApproval}
                   onChange={(e) => setRequireApproval(e.target.checked)}
-                  style={{ marginTop: "2px", flexShrink: 0 }}
+                  style={{
+                    width: "16px",
+                    height: "16px",
+                    minWidth: "16px",
+                    margin: 0,
+                    padding: 0,
+                    flexShrink: 0,
+                    accentColor: "#0d131a",
+                    boxShadow: "none",
+                    cursor: "pointer",
+                  }}
                 />
-                <span>
+                <span className="min-w-0" style={{ overflowWrap: "break-word" }}>
                   Require Step-Up Human Approval (
                   <code style={{ fontFamily: "var(--font-mono)" }}>
                     requireApproval
@@ -2366,12 +2378,10 @@ export function V2OperatorControlCenter({
 
               <button
                 type="button"
+                className="shrink-0 whitespace-nowrap"
                 disabled={execBusy}
                 onClick={() => void handleUnifiedExecute()}
                 style={{
-                  flex: "0 0 auto",
-                  marginLeft: "auto",
-                  whiteSpace: "nowrap",
                   background: "#0d131a",
                   color: "#fff",
                   border: "1px solid #0d131a",
