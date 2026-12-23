@@ -96,6 +96,7 @@ function PurchasingConversation({
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [judgeSandboxSession, setJudgeSandboxSession] = useState(false);
   const [demoModeActive, setDemoModeActive] = useState(false);
+  const [copiedProofCurl, setCopiedProofCurl] = useState(false);
   const [walletNote, setWalletNote] = useState("");
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
@@ -1756,10 +1757,10 @@ function PurchasingConversation({
               </div>
             </section>
 
-            {/* 4. PROOF */}
+            {/* 4. PROOF — VERIFY IT YOURSELF */}
             <section
               id="proof-section"
-              aria-label="Live proof and verification"
+              aria-label="Live proof and Verify it yourself"
               style={{
                 background: "#fff",
                 border: "1px solid #e4e6e0",
@@ -1781,7 +1782,7 @@ function PurchasingConversation({
                     color: "#5b6470",
                   }}
                 >
-                  Proof
+                  Proof · Verify it yourself
                 </h2>
                 <p
                   style={{
@@ -1791,58 +1792,161 @@ function PurchasingConversation({
                     fontWeight: 500,
                   }}
                 >
-                  Live settlement evidence and independent server verification.
+                  Inspect a live on-chain settlement on the left, or hit the
+                  live production server from your terminal on the right.
                 </p>
               </div>
-              <div
-                style={{
-                  padding: "14px",
-                  borderRadius: "14px",
-                  border: "1px solid #a8dfc8",
-                  background: "#f4fbf8",
-                  display: "grid",
-                  gap: "6px",
-                }}
-              >
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div
                   style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
+                    padding: "14px",
+                    borderRadius: "14px",
+                    border: "1px solid #a8dfc8",
+                    background: "#f4fbf8",
+                    display: "grid",
                     gap: "8px",
+                    alignContent: "start",
                   }}
                 >
-                  <strong style={{ fontSize: "13px", color: "#0b6b4f" }}>
-                    Live Base Sepolia USDC Settlement (v2.0.1)
-                  </strong>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: "8px",
+                    }}
+                  >
+                    <strong style={{ fontSize: "13px", color: "#0b6b4f" }}>
+                      Live Base Sepolia USDC Settlement (v2.0.1)
+                    </strong>
+                    <span
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        fontSize: "10.5px",
+                        fontWeight: 600,
+                        color: "#0b6b4f",
+                        background: "#ddf3ea",
+                        border: "1px solid #a8dfc8",
+                        borderRadius: "999px",
+                        padding: "2px 8px",
+                      }}
+                    >
+                      CONFIRMED · 0x1
+                    </span>
+                  </div>
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: "12.5px",
+                      lineHeight: 1.5,
+                      color: "#11161c",
+                    }}
+                  >
+                    <code>0.100000 USDC</code> settled on Base Sepolia (block{" "}
+                    <code>74702726</code>) after pausing for Human-in-the-loop
+                    approval and matching the server policy ledger.
+                  </p>
                   <a
                     href="https://sepolia.basescan.org/tx/0xe43a0a65bab40008a23177e6a0f32fd85084ae84cb6f9fb360684cd09da3d6ad"
                     target="_blank"
                     rel="noopener noreferrer"
                     style={{
                       fontFamily: "var(--font-mono)",
-                      fontSize: "11.5px",
+                      fontSize: "12px",
                       fontWeight: 600,
                       color: "#0b6b4f",
                       textDecoration: "underline",
+                      wordBreak: "break-all",
                     }}
                   >
-                    0xe43a...3d6ad on BaseScan ↗
+                    View 0xe43a0a65...da3d6ad on BaseScan ↗
                   </a>
                 </div>
-                <p
+
+                <div
                   style={{
-                    margin: 0,
-                    fontSize: "12.5px",
-                    lineHeight: 1.5,
-                    color: "#11161c",
+                    padding: "14px",
+                    borderRadius: "14px",
+                    border: "1px solid #e4e6e0",
+                    background: "#f9f9f7",
+                    display: "grid",
+                    gap: "8px",
+                    alignContent: "start",
                   }}
                 >
-                  0.100000 USDC transferred on-chain (block 74702726, status{" "}
-                  <code>0x1</code>) after pausing for Human-in-the-loop approval
-                  and matching the Neon policy ledger.
-                </p>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: "8px",
+                    }}
+                  >
+                    <strong style={{ fontSize: "13px", color: "#11161c" }}>
+                      Verify live server rejection (zero auth)
+                    </strong>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cmd =
+                          'curl -i -sS -X POST https://earmark-concordium.vercel.app/api/auth/mcp-token \\\n  -H "Origin: https://evil.example.com"';
+                        if (typeof navigator !== "undefined" && navigator.clipboard) {
+                          void navigator.clipboard
+                            .writeText(cmd)
+                            .then(() => {
+                              setCopiedProofCurl(true);
+                              setTimeout(() => setCopiedProofCurl(false), 2000);
+                            })
+                            .catch(() => {});
+                        }
+                      }}
+                      style={{
+                        background: "#fff",
+                        color: "#11161c",
+                        border: "1px solid #d5d8d0",
+                        borderRadius: "7px",
+                        padding: "3px 9px",
+                        fontSize: "11px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {copiedProofCurl ? "Copied!" : "Copy curl"}
+                    </button>
+                  </div>
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: "10px",
+                      borderRadius: "8px",
+                      border: "1px solid #e4e6e0",
+                      background: "#fff",
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "11px",
+                      lineHeight: 1.45,
+                      overflowX: "auto",
+                      color: "#11161c",
+                    }}
+                  >
+                    {`curl -i -sS -X POST https://earmark-concordium.vercel.app/api/auth/mcp-token \\
+  -H "Origin: https://evil.example.com"`}
+                  </pre>
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: "11.5px",
+                      lineHeight: 1.45,
+                      color: "#5b6470",
+                    }}
+                  >
+                    Returns <strong style={{ color: "#b3261e" }}>HTTP 403</strong>{" "}
+                    <code>{`{"error":"INVALID_ORIGIN"}`}</code> — proves the live
+                    server enforces a fail-closed same-origin boundary and blocks
+                    untrusted cross-origin requests from minting agent tokens.
+                  </p>
+                </div>
               </div>
             </section>
 
