@@ -541,7 +541,15 @@ function PurchasingConversation({
       className="norway-commerce"
       data-testid="norway-purchasing-conversation"
       style={
-        isFirewallView ? { gridTemplateColumns: "minmax(0, 1fr)" } : undefined
+        isFirewallView
+          ? {
+              gridTemplateColumns: "minmax(0, 1fr)",
+              maxWidth: "1100px",
+              width: "100%",
+              marginInline: "auto",
+              gap: "28px",
+            }
+          : undefined
       }
     >
       <aside className="norway-overview">
@@ -1648,7 +1656,7 @@ function PurchasingConversation({
       </aside>
       <div className="norway-chat-panel">
         {publicResearch && section === "firewall" ? (
-          <div style={{ display: "grid", gap: "20px" }}>
+          <div style={{ display: "grid", gap: "28px" }}>
             {/* 2. DEMO */}
             <div id="demo-section">
               <V2OperatorControlCenter

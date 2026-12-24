@@ -176,10 +176,6 @@ function parseDecimalToMicroUnits(raw: string): bigint | null {
   return micro > 0n ? micro : null;
 }
 
-function formatMicroGrouped(micro: bigint): string {
-  return micro.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
-
 function currencyForRail(rail: RailId): "CCD" | "USDC" {
   return rail === "evm-erc20-base-sepolia" ? "USDC" : "CCD";
 }
@@ -253,12 +249,16 @@ export function V2OperatorControlCenter({
   const [rails, setRails] = useState<RailCapability[]>([]);
   const [railsLoading, setRailsLoading] = useState(true);
   const [selectedRail, setSelectedRail] = useState<RailId>("x402-concordium");
+  const [lastCcdRail, setLastCcdRail] = useState<
+    "x402-concordium" | "direct-transfer-concordium"
+  >("x402-concordium");
   const [toolId, setToolId] = useState<string>("market-pulse");
   const [recipientAddress, setRecipientAddress] = useState("");
   const [amountCcdInput, setAmountCcdInput] = useState("0.01");
   const [amountUsdcInput, setAmountUsdcInput] = useState("0.10");
   const [amountError, setAmountError] = useState<string | null>(null);
   const [memo, setMemo] = useState("");
+  const [memoOpen, setMemoOpen] = useState(false);
   const [requireApproval, setRequireApproval] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
     generateIntentKey(),
@@ -565,12 +565,23 @@ export function V2OperatorControlCenter({
 
   const selectedMandate =
     effectiveMandates.find((m) => m.id === effectiveSelectedMandateId) ?? null;
+  const usdcMandate =
+    effectiveMandates.find((m) => m.currency === "USDC") ?? null;
+  const ccdMandate =
+    effectiveMandates.find((m) => m.currency === "CCD") ?? null;
   const selectedRailCurrency = currencyForRail(selectedRail);
   const activeAmountInput =
     selectedRail === "evm-erc20-base-sepolia"
       ? amountUsdcInput
       : amountCcdInput;
   const parsedAmountMicro = parseDecimalToMicroUnits(activeAmountInput);
+  const trimmedRecipient = recipientAddress.trim();
+  const isRecipientValid =
+    selectedRail === "evm-erc20-base-sepolia"
+      ? /^0x[0-9a-fA-F]{40}$/.test(trimmedRecipient) &&
+        trimmedRecipient.toLowerCase() !==
+          "0x0000000000000000000000000000000000000000"
+      : /^[1-9A-HJ-NP-Za-km-z]{50}$/.test(trimmedRecipient);
 
   function enterDemoMode() {
     const fresh = createDemoFirewallState();
@@ -1442,9 +1453,8 @@ export function V2OperatorControlCenter({
             }}
           >
             <span>
-              <strong>Simulation (runs in your browser)</strong> — local browser
-              memory only. No wallet, no server writes, and no real funds or
-              on-chain transactions.
+              <strong>Demo mode:</strong> no real funds or on-chain
+              transactions.
             </span>
             <div style={{ display: "inline-flex", alignItems: "center", flexWrap: "wrap", gap: "6px" }}>
               <button
@@ -1743,17 +1753,9 @@ export function V2OperatorControlCenter({
 
       {/* TAB 1: PAYMENT RAILS & UNIFIED PAY */}
       {activeTab === "rails" && (
-        <div style={{ display: "grid", gap: "14px" }}>
-          <div
-            style={{
-              padding: "12px 14px",
-              borderRadius: "14px",
-              border: "1px solid #e4e6e0",
-              background: "#f9f9f7",
-              display: "grid",
-              gap: "10px",
-            }}
-          >
+        <div style={{ display: "grid", gap: "18px" }}>
+          {/* 2-COLUMN SELECTABLE BALANCE CARDS (USDC & CCD) */}
+          <div style={{ display: "grid", gap: "10px" }}>
             <div
               style={{
                 display: "flex",
@@ -1763,164 +1765,233 @@ export function V2OperatorControlCenter({
                 gap: "8px",
               }}
             >
-              <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <strong
-                  style={{
-                    fontSize: "11.5px",
-                    fontFamily: "var(--font-mono)",
-                    letterSpacing: "0.05em",
-                    textTransform: "uppercase",
-                    color: "#5b6470",
-                  }}
-                >
-                  Active Mandate
-                </strong>
-                {selectedMandate && (
-                  <span
-                    style={{
-                      fontFamily: "var(--font-mono)",
-                      fontSize: "10.5px",
-                      fontWeight: 600,
-                      padding: "2px 8px",
-                      borderRadius: "999px",
-                      background:
-                        selectedMandate.currency === selectedRailCurrency
-                          ? "#ddf3ea"
-                          : "#fff9ec",
-                      color:
-                        selectedMandate.currency === selectedRailCurrency
-                          ? "#0b6b4f"
-                          : "#7a4e0c",
-                      border:
-                        selectedMandate.currency === selectedRailCurrency
-                          ? "1px solid #a8dfc8"
-                          : "1px solid #e6c68a",
-                    }}
-                  >
-                    {selectedMandate.currency === selectedRailCurrency
-                      ? `${selectedMandate.currency} Mandate · Matches ${selectedRailCurrency} Rail`
-                      : `${selectedMandate.currency} Mandate ≠ ${selectedRailCurrency} Rail (403 CURRENCY_MISMATCH)`}
-                  </span>
-                )}
-              </div>
-              <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+              <strong
+                style={{
+                  fontSize: "11.5px",
+                  fontFamily: "var(--font-mono)",
+                  letterSpacing: "0.05em",
+                  textTransform: "uppercase",
+                  color: "#5b6470",
+                }}
+              >
+                Select Asset &amp; Budget
+              </strong>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}>
                 <button
                   type="button"
                   disabled={mutationsLocked || !effectiveAuthenticated}
                   title={
                     mutationsLocked
                       ? "Read-only Judge Sandbox"
-                      : demoMode
-                        ? "Create or rotate a simulated USDC spending mandate in browser memory"
-                        : "Create or rotate a Base Sepolia USDC spending mandate"
+                      : "Create or rotate spending mandate"
                   }
                   onClick={() => {
                     setUsdcFormOpen((open) => !open);
                     setUsdcFormFeedback(null);
                   }}
                   style={{
-                    background: usdcFormOpen ? "#0d131a" : "#fff",
-                    color: usdcFormOpen ? "#fff" : "#11161c",
-                    border: "1px solid #d5d8d0",
-                    borderRadius: "999px",
-                    padding: "4px 10px",
-                    fontSize: "11.5px",
+                    background: "transparent",
+                    color:
+                      mutationsLocked || !effectiveAuthenticated
+                        ? "#8a94a0"
+                        : "#5b6470",
+                    border: "none",
+                    padding: 0,
+                    fontSize: "12px",
                     fontWeight: 500,
+                    textDecoration: "underline",
+                    textUnderlineOffset: "3px",
                     cursor:
                       mutationsLocked || !effectiveAuthenticated
                         ? "not-allowed"
                         : "pointer",
-                    opacity:
-                      mutationsLocked || !effectiveAuthenticated ? 0.55 : 1,
                   }}
                 >
-                  {usdcFormOpen
-                    ? "Close USDC Form"
-                    : "+ Create / Rotate USDC Mandate"}
+                  {usdcFormOpen ? "Close mandate form" : "Create / Rotate mandate"}
                 </button>
                 {mutationsLocked && (
                   <span style={{ fontSize: "11px", color: "#7a4e0c" }}>
-                    Read-only Judge Sandbox
+                    Read-only sandbox
                   </span>
                 )}
               </div>
             </div>
 
-            {!effectiveAuthenticated ? (
-              <span style={{ fontSize: "12px", color: "#5b6470" }}>
-                Connect Concordium Wallet, open <code>/judge</code>, or start{" "}
-                <strong>Interactive Demo Mode</strong> above to load mandates.
-              </span>
-            ) : !demoMode && mandatesLoading && effectiveMandates.length === 0 ? (
-              <span style={{ fontSize: "12px", color: "#5b6470" }}>
-                Loading active mandates…
-              </span>
-            ) : effectiveMandates.length === 0 ? (
-              <span style={{ fontSize: "12px", color: "#5b6470" }}>
-                No active mandates found for this session.
-              </span>
-            ) : (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                {effectiveMandates.map((m) => {
-                  const active = m.id === effectiveSelectedMandateId;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => handleMandateSelect(m)}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(
+                [
+                  {
+                    currency: "USDC" as const,
+                    networkLabel: "Base Sepolia",
+                    mandate: usdcMandate,
+                    active: selectedRailCurrency === "USDC",
+                    onSelect: () => {
+                      handleRailChange("evm-erc20-base-sepolia");
+                    },
+                  },
+                  {
+                    currency: "CCD" as const,
+                    networkLabel: "Concordium Testnet",
+                    mandate: ccdMandate,
+                    active: selectedRailCurrency === "CCD",
+                    onSelect: () => {
+                      handleRailChange(lastCcdRail);
+                    },
+                  },
+                ] as const
+              ).map((card) => (
+                <button
+                  key={card.currency}
+                  type="button"
+                  aria-pressed={card.active}
+                  onClick={card.onSelect}
+                  style={{
+                    textAlign: "left",
+                    padding: "14px 16px",
+                    borderRadius: "14px",
+                    border: card.active
+                      ? "1.5px solid #0d131a"
+                      : "1px solid #e4e6e0",
+                    background: card.active ? "#f9f9f7" : "#fff",
+                    cursor: "pointer",
+                    display: "grid",
+                    gap: "6px",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "8px",
+                    }}
+                  >
+                    <strong style={{ fontSize: "14px", color: "#11161c" }}>
+                      {card.currency}
+                    </strong>
+                    <span
                       style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "7px",
-                        padding: "6px 11px",
-                        borderRadius: "999px",
-                        border: active
-                          ? "1px solid #0d131a"
-                          : "1px solid #d5d8d0",
-                        background: active ? "#0d131a" : "#fff",
-                        color: active ? "#fff" : "#11161c",
-                        fontSize: "12px",
-                        fontWeight: active ? 600 : 500,
-                        cursor: "pointer",
+                        fontSize: "11px",
+                        color: "#5b6470",
                       }}
                     >
-                      {m.isSimulated && (
-                        <span
-                          style={{
-                            fontFamily: "var(--font-mono)",
-                            fontSize: "9.5px",
-                            fontWeight: 700,
-                            padding: "1px 5px",
-                            borderRadius: "999px",
-                            background: active ? "#f5c469" : "#fff4db",
-                            color: "#3b2705",
-                          }}
-                        >
-                          {m.label ?? "SIM-DEMO"}
-                        </span>
-                      )}
-                      <span
+                      {card.networkLabel}
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      fontSize: "18px",
+                      fontWeight: 600,
+                      color: "#11161c",
+                      lineHeight: 1.2,
+                    }}
+                  >
+                    {!effectiveAuthenticated
+                      ? "—"
+                      : !demoMode && mandatesLoading && !card.mandate
+                        ? "Loading…"
+                        : card.mandate
+                          ? formatAllowanceCompact(
+                              card.mandate.availableMinor,
+                              card.currency,
+                            )
+                          : "No active mandate"}
+                  </div>
+                  <span style={{ fontSize: "11.5px", color: "#5b6470" }}>
+                    {card.active
+                      ? card.currency === "CCD"
+                        ? selectedRail === "x402-concordium"
+                          ? "Active · x402 tools"
+                          : "Active · Direct transfer"
+                        : "Active · ERC-20 transfer"
+                      : `Click to pay with ${card.currency}`}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* COMPACT x402 / DIRECT TRANSFER TOGGLE WHEN CCD IS SELECTED */}
+            {selectedRailCurrency === "CCD" && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "8px",
+                }}
+              >
+                <span style={{ fontSize: "12px", color: "#5b6470" }}>
+                  CCD mode
+                </span>
+                <div
+                  role="group"
+                  aria-label="CCD payment mode"
+                  style={{
+                    display: "inline-flex",
+                    padding: "3px",
+                    borderRadius: "10px",
+                    background: "#f3f4f1",
+                    border: "1px solid #e4e6e0",
+                    gap: "3px",
+                  }}
+                >
+                  {(
+                    [
+                      ["x402-concordium", "x402"],
+                      ["direct-transfer-concordium", "Direct transfer"],
+                    ] as const
+                  ).map(([railId, label]) => {
+                    const isModeActive = selectedRail === railId;
+                    return (
+                      <button
+                        key={railId}
+                        type="button"
+                        aria-pressed={isModeActive}
+                        onClick={() => {
+                          setLastCcdRail(railId);
+                          handleRailChange(railId);
+                        }}
                         style={{
-                          fontFamily: "var(--font-mono)",
-                          fontSize: "10.5px",
-                          padding: "1px 6px",
-                          borderRadius: "999px",
-                          background: active
-                            ? "rgba(255,255,255,0.16)"
-                            : "#f3f4f1",
-                          color: active ? "#fff" : "#5b6470",
+                          background: isModeActive ? "#0d131a" : "transparent",
+                          color: isModeActive ? "#fff" : "#5b6470",
+                          border: "none",
+                          borderRadius: "7px",
+                          padding: "4px 10px",
+                          fontSize: "12px",
+                          fontWeight: 500,
+                          cursor: "pointer",
                         }}
                       >
-                        {m.currency}
-                      </span>
-                      <span style={{ fontFamily: "var(--font-mono)" }}>
-                        {formatAllowanceCompact(m.availableMinor, m.currency)}
-                      </span>
-                    </button>
-                  );
-                })}
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
+
+            {/* MANDATE STATUS MESSAGE: ONLY SHOWN ON CURRENCY MISMATCH */}
+            {selectedMandate &&
+              selectedMandate.currency !== selectedRailCurrency && (
+                <div
+                  role="status"
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: "10px",
+                    background: "#fff9ec",
+                    border: "1px solid #e6c68a",
+                    color: "#7a4e0c",
+                    fontSize: "12px",
+                    lineHeight: 1.4,
+                  }}
+                >
+                  Currency mismatch: <strong>{selectedMandate.currency}</strong>{" "}
+                  mandate active on <strong>{selectedRailCurrency}</strong> rail
+                  (will block with <code>403 CURRENCY_MISMATCH</code>).
+                </div>
+              )}
 
             {usdcFormOpen && effectiveAuthenticated && !mutationsLocked && (
               <div
@@ -1928,7 +1999,7 @@ export function V2OperatorControlCenter({
                   padding: "12px",
                   borderRadius: "12px",
                   border: "1px solid #d5d8d0",
-                  background: "#fff",
+                  background: "#f9f9f7",
                   display: "grid",
                   gap: "10px",
                 }}
@@ -2002,7 +2073,7 @@ export function V2OperatorControlCenter({
                   }}
                 >
                   <span>
-                    Approved 0x Recipients (optional, comma or newline separated)
+                    Approved Recipients (optional, comma or newline separated)
                   </span>
                   <textarea
                     rows={2}
@@ -2045,7 +2116,7 @@ export function V2OperatorControlCenter({
                       opacity: usdcFormBusy ? 0.6 : 1,
                     }}
                   >
-                    {usdcFormBusy ? "Creating…" : "Save USDC Mandate"}
+                    {usdcFormBusy ? "Saving…" : "Save USDC Mandate"}
                   </button>
                   {usdcFormFeedback && (
                     <span
@@ -2077,375 +2148,119 @@ export function V2OperatorControlCenter({
             )}
           </div>
 
+          {/* CLEAN FLAT EXECUTE FORM (NO BOX-INSIDE-BOX FRAMING) */}
           <div
             style={{
+              paddingTop: "14px",
+              borderTop: "1px solid #eceee8",
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
-              gap: "10px",
+              gap: "12px",
             }}
           >
-            {railsLoading ? (
-              <p style={{ margin: 0, fontSize: "12.5px", color: "#5b6470" }}>
-                Loading registered payment adapters…
-              </p>
-            ) : (
-              rails.map((rail) => {
-                const isSelected = selectedRail === rail.id;
-                return (
-                  <div
-                    key={rail.id}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={isSelected}
-                    onClick={() => handleRailChange(rail.id)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        handleRailChange(rail.id);
-                      }
-                    }}
-                    style={{
-                      textAlign: "left",
-                      padding: "12px",
-                      borderRadius: "14px",
-                      border: isSelected
-                        ? "1px solid #0d131a"
-                        : "1px solid #e4e6e0",
-                      background: isSelected ? "#f9f9f7" : "#fff",
-                      cursor: "pointer",
-                      display: "grid",
-                      gap: "6px",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "6px",
-                      }}
-                    >
-                      <strong style={{ fontSize: "12.5px", color: "#11161c" }}>
-                        {rail.name}
-                      </strong>
-                      <span
-                        style={{
-                          fontFamily: "var(--font-mono)",
-                          fontSize: "10.5px",
-                          fontWeight: 600,
-                          background: "#f3f4f1",
-                          border: "1px solid #e4e6e0",
-                          borderRadius: "999px",
-                          padding: "2px 7px",
-                          color: "#11161c",
-                        }}
-                      >
-                        {rail.asset}
-                      </span>
-                    </div>
-                    <code
-                      style={{
-                        fontFamily: "var(--font-mono)",
-                        fontSize: "11px",
-                        color: "#5b6470",
-                        wordBreak: "break-all",
-                      }}
-                    >
-                      {rail.id} · {shortValue(rail.network, 14, 6)}
-                    </code>
-                    {rail.agentAddress && (
-                      <div
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          flexWrap: "wrap",
-                          gap: "6px",
-                          fontFamily: "var(--font-mono)",
-                          fontSize: "10.5px",
-                          color: "#5b6470",
-                        }}
-                      >
-                        <span title={rail.agentAddress}>
-                          Agent: {shortValue(rail.agentAddress, 6, 4)}
-                        </span>
-                        {rail.agentExplorerUrl && (
-                          <a
-                            href={rail.agentExplorerUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(event) => event.stopPropagation()}
-                            style={{
-                              color: "#0b6b4f",
-                              textDecoration: "underline",
-                            }}
-                          >
-                            BaseScan ↗
-                          </a>
-                        )}
-                      </div>
-                    )}
-                    <div
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        gap: "4px",
-                        marginTop: "2px",
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: "10.5px",
-                          padding: "2px 7px",
-                          borderRadius: "999px",
-                          background: rail.gasSponsored ? "#ddf3ea" : "#f3f4f1",
-                          color: rail.gasSponsored ? "#0b6b4f" : "#5b6470",
-                          border: rail.gasSponsored
-                            ? "1px solid #a8dfc8"
-                            : "1px solid #e4e6e0",
-                        }}
-                      >
-                        {rail.gasSponsored
-                          ? "Gas Sponsored"
-                          : "Self-Funded Gas"}
-                      </span>
-                      {rail.requiresAllowlist && (
-                        <span
-                          style={{
-                            fontSize: "10.5px",
-                            padding: "2px 7px",
-                            borderRadius: "999px",
-                            background: "#f3f4f1",
-                            color: "#5b6470",
-                            border: "1px solid #e4e6e0",
-                          }}
-                        >
-                          Allowlist
-                        </span>
-                      )}
-                      {rail.supportsMemo && (
-                        <span
-                          style={{
-                            fontSize: "10.5px",
-                            padding: "2px 7px",
-                            borderRadius: "999px",
-                            background: "#f3f4f1",
-                            color: "#5b6470",
-                            border: "1px solid #e4e6e0",
-                          }}
-                        >
-                          Memo
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          <div
-            style={{
-              padding: "14px",
-              borderRadius: "14px",
-              border: "1px solid #e4e6e0",
-              background: "#f9f9f7",
-              display: "grid",
-              gap: "10px",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: "8px",
-              }}
-            >
-              <strong style={{ fontSize: "13px", color: "#11161c" }}>
-                Execute via Policy Firewall
-              </strong>
-            </div>
-
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                gap: "8px",
-              }}
-            >
+            {selectedRail === "x402-concordium" ? (
               <label
                 style={{
                   display: "grid",
                   gap: "4px",
-                  fontSize: "11.5px",
+                  fontSize: "12px",
                   color: "#5b6470",
                 }}
               >
-                <span>Payment Rail</span>
+                <span>x402 Tool</span>
                 <select
-                  value={selectedRail}
-                  onChange={(e) => handleRailChange(e.target.value as RailId)}
+                  value={toolId}
+                  onChange={(e) => {
+                    setToolId(e.target.value);
+                    setIdempotencyKey(generateIntentKey());
+                  }}
                   style={{
                     background: "#fff",
                     border: "1px solid #d5d8d0",
-                    borderRadius: "8px",
-                    padding: "7px 8px",
-                    fontSize: "12.5px",
+                    borderRadius: "10px",
+                    padding: "8px 10px",
+                    fontSize: "13px",
                     color: "#11161c",
                   }}
                 >
-                  <option value="x402-concordium">
-                    x402-concordium (CCD)
-                  </option>
-                  <option value="direct-transfer-concordium">
-                    direct-transfer-concordium (CCD)
-                  </option>
-                  <option value="evm-erc20-base-sepolia">
-                    evm-erc20-base-sepolia (USDC)
-                  </option>
+                  {X402_TOOL_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
+                {ccdMandate && (
+                  <span style={{ fontSize: "11.5px", color: "#5b6470" }}>
+                    Available{" "}
+                    {formatAllowanceCompact(ccdMandate.availableMinor, "CCD")}
+                  </span>
+                )}
               </label>
-
-              {selectedRail === "x402-concordium" ? (
-                <label
-                  style={{
-                    display: "grid",
-                    gap: "4px",
-                    fontSize: "11.5px",
-                    color: "#5b6470",
-                  }}
-                >
-                  <span>x402 Tool</span>
-                  <select
-                    value={toolId}
-                    onChange={(e) => {
-                      setToolId(e.target.value);
-                      setIdempotencyKey(generateIntentKey());
-                    }}
-                    style={{
-                      background: "#fff",
-                      border: "1px solid #d5d8d0",
-                      borderRadius: "8px",
-                      padding: "7px 8px",
-                      fontSize: "12.5px",
-                      color: "#11161c",
-                    }}
-                  >
-                    {X402_TOOL_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <>
+            ) : (
+              <div style={{ display: "grid", gap: "10px" }}>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <label
                     style={{
                       display: "grid",
                       gap: "4px",
-                      fontSize: "11.5px",
+                      fontSize: "12px",
                       color: "#5b6470",
+                      alignContent: "start",
                     }}
                   >
-                    <span>
-                      {selectedRail === "evm-erc20-base-sepolia"
-                        ? "Recipient (0x 42-char EVM)"
-                        : "Recipient (bare 50-char Base58)"}
-                    </span>
-                    <input
-                      type="text"
-                      value={recipientAddress}
-                      onChange={(e) => setRecipientAddress(e.target.value)}
-                      placeholder={
-                        selectedRail === "evm-erc20-base-sepolia"
-                          ? DEMO_USDC_RECIPIENT
-                          : DEMO_CCD_RECIPIENT
-                      }
-                      style={{
-                        background: "#fff",
-                        border: "1px solid #d5d8d0",
-                        borderRadius: "8px",
-                        padding: "7px 8px",
-                        fontSize: "12px",
-                        fontFamily: "var(--font-mono)",
-                        color: "#11161c",
-                      }}
-                    />
-                    {demoMode && (
-                      <div
+                    <span>Recipient</span>
+                    <div style={{ position: "relative" }}>
+                      <input
+                        type="text"
+                        value={recipientAddress}
+                        onChange={(e) => setRecipientAddress(e.target.value)}
+                        placeholder={
+                          selectedRail === "evm-erc20-base-sepolia"
+                            ? DEMO_USDC_RECIPIENT
+                            : DEMO_CCD_RECIPIENT
+                        }
                         style={{
-                          display: "flex",
-                          flexWrap: "wrap",
-                          gap: "6px",
-                          marginTop: "2px",
+                          width: "100%",
+                          background: "#fff",
+                          border: "1px solid #d5d8d0",
+                          borderRadius: "10px",
+                          padding: "8px 32px 8px 10px",
+                          fontSize: "12.5px",
+                          fontFamily: "var(--font-mono)",
+                          color: "#11161c",
                         }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const validAddr =
-                              selectedRail === "evm-erc20-base-sepolia"
-                                ? (demoState.mandates.find(
-                                    (m) => m.currency === "USDC",
-                                  )?.approvedMerchants[0] ?? DEMO_USDC_RECIPIENT)
-                                : DEMO_CCD_RECIPIENT;
-                            setRecipientAddress(validAddr);
-                            setExecFeedback(null);
-                          }}
+                      />
+                      {isRecipientValid && (
+                        <span
+                          aria-label="Valid recipient address"
+                          title="Valid recipient address"
                           style={{
-                            background: "#ddf3ea",
+                            position: "absolute",
+                            right: "10px",
+                            top: "50%",
+                            transform: "translateY(-50%)",
                             color: "#0b6b4f",
-                            border: "1px solid #a8dfc8",
-                            borderRadius: "6px",
-                            padding: "2px 7px",
-                            fontSize: "10.5px",
-                            fontWeight: 600,
-                            cursor: "pointer",
+                            fontSize: "14px",
+                            fontWeight: 700,
+                            pointerEvents: "none",
+                            lineHeight: 1,
                           }}
                         >
-                          Valid demo recipient
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRecipientAddress(
-                              selectedRail === "evm-erc20-base-sepolia"
-                                ? DEMO_USDC_UNAPPROVED_RECIPIENT
-                                : DEMO_CCD_UNAPPROVED_RECIPIENT,
-                            );
-                            setExecFeedback(null);
-                          }}
-                          style={{
-                            background: "#ffebe9",
-                            color: "#b3261e",
-                            border: "1px solid #f5b5b0",
-                            borderRadius: "6px",
-                            padding: "2px 7px",
-                            fontSize: "10.5px",
-                            fontWeight: 600,
-                            cursor: "pointer",
-                          }}
-                        >
-                          Test unapproved recipient (403)
-                        </button>
-                      </div>
-                    )}
+                          ✓
+                        </span>
+                      )}
+                    </div>
                   </label>
+
                   <label
                     style={{
                       display: "grid",
                       gap: "4px",
-                      fontSize: "11.5px",
+                      fontSize: "12px",
                       color: "#5b6470",
+                      alignContent: "start",
                     }}
                   >
-                    <span>
-                      {selectedRail === "evm-erc20-base-sepolia"
-                        ? "Amount (USDC)"
-                        : "Amount (CCD)"}
-                    </span>
+                    <span>Amount ({selectedRailCurrency})</span>
                     <input
                       type="text"
                       inputMode="decimal"
@@ -2464,21 +2279,21 @@ export function V2OperatorControlCenter({
                         }
                       }}
                       style={{
+                        width: "100%",
                         background: "#fff",
                         border: amountError
                           ? "1px solid #d92d20"
                           : "1px solid #d5d8d0",
-                        borderRadius: "8px",
-                        padding: "7px 8px",
-                        fontSize: "12px",
+                        borderRadius: "10px",
+                        padding: "8px 10px",
+                        fontSize: "12.5px",
                         fontFamily: "var(--font-mono)",
                         color: "#11161c",
                       }}
                     />
                     <span
                       style={{
-                        fontFamily: "var(--font-mono)",
-                        fontSize: "10.5px",
+                        fontSize: "11.5px",
                         color: amountError
                           ? "#b3261e"
                           : parsedAmountMicro
@@ -2488,29 +2303,72 @@ export function V2OperatorControlCenter({
                     >
                       {amountError
                         ? amountError
-                        : parsedAmountMicro
-                          ? `= ${formatMicroGrouped(parsedAmountMicro)} ${
-                              selectedRail === "evm-erc20-base-sepolia"
-                                ? "microUSDC"
-                                : "microCCD"
-                            }${
-                              selectedMandate &&
-                              selectedMandate.currency === selectedRailCurrency
-                                ? ` · Avail ${formatAllowanceCompact(selectedMandate.availableMinor, selectedMandate.currency)}`
-                                : ""
-                            }`
-                          : `Enter positive ${selectedRailCurrency} (max 6 decimals)`}
+                        : !parsedAmountMicro
+                          ? `Enter a valid ${selectedRailCurrency} amount`
+                          : selectedRailCurrency === "USDC" && usdcMandate
+                            ? `Available ${formatAllowanceCompact(usdcMandate.availableMinor, "USDC")}`
+                            : selectedRailCurrency === "CCD" && ccdMandate
+                              ? `Available ${formatAllowanceCompact(ccdMandate.availableMinor, "CCD")}`
+                              : `Available 0.00 ${selectedRailCurrency}`}
                     </span>
                   </label>
+                </div>
+
+                {/* COLLAPSIBLE + ADD MEMO */}
+                {!memoOpen && !memo ? (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setMemoOpen(true)}
+                      style={{
+                        background: "transparent",
+                        border: "none",
+                        padding: 0,
+                        fontSize: "12px",
+                        fontWeight: 500,
+                        color: "#5b6470",
+                        cursor: "pointer",
+                      }}
+                    >
+                      + Add memo
+                    </button>
+                  </div>
+                ) : (
                   <label
                     style={{
                       display: "grid",
                       gap: "4px",
-                      fontSize: "11.5px",
+                      fontSize: "12px",
                       color: "#5b6470",
                     }}
                   >
-                    <span>Memo (optional)</span>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                      }}
+                    >
+                      <span>Memo (optional)</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMemo("");
+                          setMemoOpen(false);
+                        }}
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          padding: 0,
+                          fontSize: "11.5px",
+                          color: "#5b6470",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Hide
+                      </button>
+                    </div>
                     <input
                       type="text"
                       value={memo}
@@ -2519,22 +2377,22 @@ export function V2OperatorControlCenter({
                       style={{
                         background: "#fff",
                         border: "1px solid #d5d8d0",
-                        borderRadius: "8px",
-                        padding: "7px 8px",
+                        borderRadius: "10px",
+                        padding: "8px 10px",
                         fontSize: "12.5px",
                         color: "#11161c",
                       }}
                     />
                   </label>
-                </>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <label
                 className="flex items-center gap-2 min-w-0"
                 style={{
-                  fontSize: "12px",
+                  fontSize: "12.5px",
                   lineHeight: 1.4,
                   color: "#11161c",
                   cursor: "pointer",
@@ -2558,11 +2416,7 @@ export function V2OperatorControlCenter({
                   }}
                 />
                 <span className="min-w-0" style={{ overflowWrap: "break-word" }}>
-                  Require Step-Up Human Approval (
-                  <code style={{ fontFamily: "var(--font-mono)" }}>
-                    requireApproval
-                  </code>
-                  )
+                  Require human approval
                 </span>
               </label>
 
@@ -2813,6 +2667,118 @@ export function V2OperatorControlCenter({
               </div>
             )}
           </div>
+
+          {/* COLLAPSED RAIL DETAILS DISCLOSURE */}
+          <details
+            style={{
+              paddingTop: "12px",
+              borderTop: "1px solid #eceee8",
+              fontSize: "12px",
+              color: "#5b6470",
+            }}
+          >
+            <summary
+              style={{
+                cursor: "pointer",
+                fontWeight: 600,
+                color: "#5b6470",
+                userSelect: "none",
+              }}
+            >
+              Rail details
+            </summary>
+            <div style={{ marginTop: "10px", display: "grid", gap: "8px" }}>
+              {railsLoading && rails.length === 0 ? (
+                <span>Loading registered rails…</span>
+              ) : (
+                rails.map((rail) => (
+                  <div
+                    key={rail.id}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      border: "1px solid #e4e6e0",
+                      background: "#f9f9f7",
+                      display: "grid",
+                      gap: "4px",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: "6px",
+                      }}
+                    >
+                      <strong style={{ color: "#11161c", fontSize: "12px" }}>
+                        {rail.name}
+                      </strong>
+                      <code
+                        style={{
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "11px",
+                          color: "#5b6470",
+                        }}
+                      >
+                        {rail.id} · {rail.network}
+                      </code>
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: "6px",
+                        fontSize: "11px",
+                      }}
+                    >
+                      <span>{rail.asset}</span>
+                      <span>·</span>
+                      <span>
+                        {rail.gasSponsored ? "Gas Sponsored" : "Self-Funded Gas"}
+                      </span>
+                      {rail.requiresAllowlist && (
+                        <>
+                          <span>·</span>
+                          <span>Allowlist</span>
+                        </>
+                      )}
+                      {rail.supportsMemo && (
+                        <>
+                          <span>·</span>
+                          <span>Memo</span>
+                        </>
+                      )}
+                      {rail.agentAddress && (
+                        <>
+                          <span>·</span>
+                          {rail.agentExplorerUrl ? (
+                            <a
+                              href={rail.agentExplorerUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                fontFamily: "var(--font-mono)",
+                                color: "#11161c",
+                                textDecoration: "underline",
+                              }}
+                            >
+                              {shortValue(rail.agentAddress, 8, 6)} ↗
+                            </a>
+                          ) : (
+                            <code style={{ fontFamily: "var(--font-mono)" }}>
+                              {shortValue(rail.agentAddress, 8, 6)}
+                            </code>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </details>
         </div>
       )}
 
@@ -3536,58 +3502,44 @@ export function V2OperatorControlCenter({
         </div>
       )}
 
-      {/* COLLAPSIBLE JUDGE PANEL (#8) */}
-      <div
+      {/* COLLAPSED TEST TOOLS DISCLOSURE */}
+      <details
         id="judge-panel"
+        open={judgePanelOpen}
+        onToggle={(e) => setJudgePanelOpen(e.currentTarget.open)}
         style={{
           marginTop: "16px",
           paddingTop: "12px",
           borderTop: "1px solid #eceee8",
+          fontSize: "12px",
+          color: "#5b6470",
         }}
       >
-        <button
-          type="button"
-          aria-expanded={judgePanelOpen}
-          onClick={() => setJudgePanelOpen((open) => !open)}
+        <summary
           style={{
-            background: "transparent",
-            border: "none",
-            padding: 0,
-            width: "100%",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "8px",
             cursor: "pointer",
-            fontSize: "12px",
             fontWeight: 600,
             color: "#5b6470",
-            textAlign: "left",
+            userSelect: "none",
           }}
         >
-          <span>
-            Judge Panel (Mismatch Testing, Idempotency Key Rotation &amp;{" "}
-            <code>/judge</code> Sandbox)
-          </span>
-          <span style={{ fontFamily: "var(--font-mono)", fontSize: "11px" }}>
-            {judgePanelOpen ? "Hide" : "Show"}
-          </span>
-        </button>
+          Test tools
+        </summary>
 
-        {judgePanelOpen && (
-          <div
-            style={{
-              marginTop: "10px",
-              padding: "12px 14px",
-              borderRadius: "12px",
-              border: "1px solid #e4e6e0",
-              background: "#f9f9f7",
-              display: "grid",
-              gap: "12px",
-              fontSize: "12px",
-              color: "#11161c",
-            }}
-          >
+        <div
+          style={{
+            marginTop: "10px",
+            padding: "12px 14px",
+            borderRadius: "12px",
+            border: "1px solid #e4e6e0",
+            background: "#f9f9f7",
+            display: "grid",
+            gap: "12px",
+            fontSize: "12px",
+            color: "#11161c",
+          }}
+        >
+          <div style={{ display: "grid", gap: "8px" }}>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <label
                 className="flex items-center gap-2 min-w-0"
@@ -3611,8 +3563,8 @@ export function V2OperatorControlCenter({
                   }}
                 />
                 <span>
-                  Allow mandate/rail currency mismatch (to test{" "}
-                  <code>403 CURRENCY_MISMATCH</code> pre-sign blocks)
+                  Allow mismatch (test <code>403 CURRENCY_MISMATCH</code>{" "}
+                  pre-sign blocks)
                 </span>
               </label>
               <span
@@ -3622,30 +3574,109 @@ export function V2OperatorControlCenter({
                   color: allowMismatch ? "#7a4e0c" : "#5b6470",
                 }}
               >
-                {allowMismatch ? "Mismatch testing ON" : "Auto-sync ON"}
+                {allowMismatch ? "Mismatch ON" : "Auto-sync ON"}
               </span>
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <span style={{ color: "#5b6470" }}>
-                Active idempotency key:{" "}
-                <code
-                  style={{
-                    fontFamily: "var(--font-mono)",
-                    color: "#11161c",
-                  }}
-                >
-                  {shortValue(idempotencyKey, 10, 6)}
-                </code>
-              </span>
+            {allowMismatch && effectiveMandates.length > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "6px",
+                }}
+              >
+                <span style={{ fontSize: "11.5px", color: "#5b6470" }}>
+                  Override mandate:
+                </span>
+                {effectiveMandates.map((m) => {
+                  const isActive = m.id === effectiveSelectedMandateId;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleMandateSelect(m)}
+                      style={{
+                        background: isActive ? "#0d131a" : "#fff",
+                        color: isActive ? "#fff" : "#11161c",
+                        border: isActive
+                          ? "1px solid #0d131a"
+                          : "1px solid #d5d8d0",
+                        borderRadius: "8px",
+                        padding: "3px 9px",
+                        fontSize: "11.5px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {m.currency} ({formatAllowanceCompact(m.availableMinor, m.currency)})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div
+            style={{
+              paddingTop: "8px",
+              borderTop: "1px solid #e4e6e0",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "8px",
+            }}
+          >
+            <span style={{ color: "#5b6470" }}>
+              Recipient presets ({selectedRailCurrency}):
+            </span>
+            <div style={{ display: "inline-flex", flexWrap: "wrap", gap: "6px" }}>
               <button
                 type="button"
-                className="shrink-0 whitespace-nowrap"
                 onClick={() => {
-                  setIdempotencyKey(generateIntentKey());
-                  setExecFeedback((prev) =>
-                    prev?.kind === "pending" ? null : prev,
+                  setActiveTab("rails");
+                  if (selectedRail === "x402-concordium") {
+                    setSelectedRail("direct-transfer-concordium");
+                    setLastCcdRail("direct-transfer-concordium");
+                  }
+                  setRecipientAddress(
+                    selectedRailCurrency === "USDC"
+                      ? DEMO_USDC_UNAPPROVED_RECIPIENT
+                      : DEMO_CCD_UNAPPROVED_RECIPIENT,
                   );
+                  setIdempotencyKey(generateIntentKey());
+                  setExecFeedback(null);
+                }}
+                style={{
+                  background: "#fff",
+                  border: "1px solid #f5b5b0",
+                  borderRadius: "8px",
+                  padding: "4px 10px",
+                  fontSize: "11.5px",
+                  fontWeight: 500,
+                  color: "#b3261e",
+                  cursor: "pointer",
+                }}
+              >
+                Test unapproved recipient
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("rails");
+                  if (selectedRail === "x402-concordium") {
+                    setSelectedRail("direct-transfer-concordium");
+                    setLastCcdRail("direct-transfer-concordium");
+                  }
+                  setRecipientAddress(
+                    selectedRailCurrency === "USDC"
+                      ? DEMO_USDC_RECIPIENT
+                      : DEMO_CCD_RECIPIENT,
+                  );
+                  setIdempotencyKey(generateIntentKey());
+                  setExecFeedback(null);
                 }}
                 style={{
                   background: "#fff",
@@ -3658,47 +3689,88 @@ export function V2OperatorControlCenter({
                   cursor: "pointer",
                 }}
               >
-                Rotate idempotency key (New key)
+                Valid demo recipient
               </button>
             </div>
+          </div>
 
-            <div
-              style={{
-                paddingTop: "8px",
-                borderTop: "1px solid #e4e6e0",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: "8px",
-              }}
-            >
-              <span style={{ color: "#5b6470", lineHeight: 1.45 }}>
-                Reviewing without a wallet? Open the pre-funded read-only{" "}
-                <code>/judge</code> Concordium Testnet sandbox to inspect real
-                server-backed balances, run live <code>/ai</code> tool chains,
-                and verify fail-closed read-only locks.
-              </span>
-              <a
-                href="/judge"
+          <div
+            style={{
+              paddingTop: "8px",
+              borderTop: "1px solid #e4e6e0",
+            }}
+            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+          >
+            <span style={{ color: "#5b6470" }}>
+              Idempotency key:{" "}
+              <code
                 style={{
-                  background: "#fff",
+                  fontFamily: "var(--font-mono)",
                   color: "#11161c",
-                  border: "1px solid #d5d8d0",
-                  borderRadius: "8px",
-                  padding: "5px 11px",
-                  fontSize: "11.5px",
-                  fontWeight: 600,
-                  textDecoration: "none",
-                  whiteSpace: "nowrap",
                 }}
               >
-                Open /judge Sandbox →
-              </a>
-            </div>
+                {shortValue(idempotencyKey, 10, 6)}
+              </code>
+            </span>
+            <button
+              type="button"
+              className="shrink-0 whitespace-nowrap"
+              onClick={() => {
+                setIdempotencyKey(generateIntentKey());
+                setExecFeedback((prev) =>
+                  prev?.kind === "pending" ? null : prev,
+                );
+              }}
+              style={{
+                background: "#fff",
+                border: "1px solid #d5d8d0",
+                borderRadius: "8px",
+                padding: "4px 10px",
+                fontSize: "11.5px",
+                fontWeight: 500,
+                color: "#11161c",
+                cursor: "pointer",
+              }}
+            >
+              New key
+            </button>
           </div>
-        )}
-      </div>
+
+          <div
+            style={{
+              paddingTop: "8px",
+              borderTop: "1px solid #e4e6e0",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "8px",
+            }}
+          >
+            <span style={{ color: "#5b6470", lineHeight: 1.45 }}>
+              Reviewing without a wallet? Open the pre-funded read-only{" "}
+              <code>/judge</code> sandbox to inspect server-backed balances and
+              verify fail-closed read-only locks.
+            </span>
+            <a
+              href="/judge"
+              style={{
+                background: "#fff",
+                color: "#11161c",
+                border: "1px solid #d5d8d0",
+                borderRadius: "8px",
+                padding: "5px 11px",
+                fontSize: "11.5px",
+                fontWeight: 600,
+                textDecoration: "none",
+                whiteSpace: "nowrap",
+              }}
+            >
+              Open /judge Sandbox →
+            </a>
+          </div>
+        </div>
+      </details>
     </section>
   );
 }
