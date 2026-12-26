@@ -30,6 +30,7 @@ import {
   PaymentAdapterError,
   type PaymentIntent,
   type PaymentRailId,
+  type SwapQuotePayload,
 } from "./types";
 
 const x402ExecuteSchema = z.strictObject({
@@ -68,10 +69,37 @@ const evmErc20BaseSepoliaExecuteSchema = z.strictObject({
   requireApproval: z.boolean().optional(),
 });
 
+const evmSwapBaseSepoliaExecuteSchema = z.strictObject({
+  rail: z.literal("evm-swap-base-sepolia"),
+  requestId: z.string().trim().min(1).max(128).optional(),
+  mandateId: z.string().uuid().optional(),
+  quoteToken: z.string().trim().min(1).max(4096),
+  quoteId: z.string().trim().min(1).max(128).optional(),
+  routerAddress: z.string().trim().min(1).max(120),
+  tokenIn: z.string().trim().min(1).max(120),
+  tokenOut: z.string().trim().min(1).max(120),
+  amountIn: minorSchema,
+  amountOutMin: minorSchema,
+  slippageBps: z.number().int().min(1).max(10_000),
+  deadline: z.number().int().positive(),
+  poolFee: z
+    .union([
+      z.literal(100),
+      z.literal(500),
+      z.literal(3000),
+      z.literal(10000),
+    ])
+    .optional(),
+  memo: z.string().trim().min(1).max(256).optional(),
+  decisionSummary: z.string().trim().min(1).max(500).optional(),
+  requireApproval: z.boolean().optional(),
+});
+
 export const executePaymentSchema = z.discriminatedUnion("rail", [
   x402ExecuteSchema,
   directTransferExecuteSchema,
   evmErc20BaseSepoliaExecuteSchema,
+  evmSwapBaseSepoliaExecuteSchema,
 ]);
 
 export function resolveMandateCurrency(
@@ -168,6 +196,7 @@ export async function executeUnifiedPayment(params: {
       record: {
         rail?: string;
         memo?: string;
+        swap?: SwapQuotePayload;
         x402Tool?: {
           toolName?: string;
           dataSource?: string;
@@ -226,6 +255,7 @@ export async function executeUnifiedPayment(params: {
           ...(existing.tool_id ? { toolId: existing.tool_id } : {}),
           ...(existing.category ? { category: existing.category } : {}),
           ...(existing.record?.memo ? { memo: existing.record.memo } : {}),
+          ...(existing.record?.swap ? { swap: existing.record.swap } : {}),
           ...(existing.record?.x402Tool?.toolName
             ? { toolName: existing.record.x402Tool.toolName }
             : {}),
@@ -365,27 +395,55 @@ export async function executeUnifiedPayment(params: {
                 ? { decisionSummary: parsed.data.decisionSummary }
                 : {}),
             }
-          : {
-              rail: "evm-erc20-base-sepolia",
-              requestId,
-              ownerAddress,
-              requestUrl,
-              recipientAddress: parsed.data.recipientAddress,
-              amountMicroUsdc: parsed.data.amountMicroUsdc,
-              ...(parsed.data.memo ? { memo: parsed.data.memo } : {}),
-              ...(parsed.data.decisionSummary
-                ? { decisionSummary: parsed.data.decisionSummary }
-                : {}),
-            };
+          : parsed.data.rail === "evm-erc20-base-sepolia"
+            ? {
+                rail: "evm-erc20-base-sepolia",
+                requestId,
+                ownerAddress,
+                requestUrl,
+                recipientAddress: parsed.data.recipientAddress,
+                amountMicroUsdc: parsed.data.amountMicroUsdc,
+                ...(parsed.data.memo ? { memo: parsed.data.memo } : {}),
+                ...(parsed.data.decisionSummary
+                  ? { decisionSummary: parsed.data.decisionSummary }
+                  : {}),
+              }
+            : {
+                rail: "evm-swap-base-sepolia",
+                requestId,
+                ownerAddress,
+                requestUrl,
+                swap: {
+                  quoteToken: parsed.data.quoteToken,
+                  routerAddress: parsed.data.routerAddress,
+                  tokenIn: parsed.data.tokenIn,
+                  tokenOut: parsed.data.tokenOut,
+                  amountIn: parsed.data.amountIn,
+                  amountOutMin: parsed.data.amountOutMin,
+                  slippageBps: parsed.data.slippageBps,
+                  deadline: parsed.data.deadline,
+                  ...(parsed.data.poolFee !== undefined
+                    ? { poolFee: parsed.data.poolFee }
+                    : {}),
+                  ...(parsed.data.quoteId !== undefined
+                    ? { quoteId: parsed.data.quoteId }
+                    : {}),
+                },
+                ...(parsed.data.memo ? { memo: parsed.data.memo } : {}),
+                ...(parsed.data.decisionSummary
+                  ? { decisionSummary: parsed.data.decisionSummary }
+                  : {}),
+              };
 
     // 3. Quote payment via selected adapter (pre-sign).
     const quote = await adapter.quote(intent);
 
-    // Direct transfer rails strictly enforce Neon approved_merchants (fail-closed).
+    // Direct transfer and swap rails strictly enforce Neon approved_merchants (fail-closed).
     let allowedMerchants: string[];
     if (
       rail === "direct-transfer-concordium" ||
-      rail === "evm-erc20-base-sepolia"
+      rail === "evm-erc20-base-sepolia" ||
+      rail === "evm-swap-base-sepolia"
     ) {
       allowedMerchants = dbMerchants;
     } else {
@@ -410,6 +468,7 @@ export async function executeUnifiedPayment(params: {
         toolId: quote.toolId ?? null,
         category: quote.category ?? null,
         memo: quote.memo ?? null,
+        ...(quote.swap ? { swap: quote.swap } : {}),
         reason: reasonCode,
         ...(extraFields ?? {}),
         decisionSummary:
@@ -683,6 +742,7 @@ export async function executeUnifiedPayment(params: {
       const attemptMetadata = {
         rail,
         ...(receipt.memo ? { memo: receipt.memo } : {}),
+        ...(receipt.swap ? { swap: receipt.swap } : {}),
         ...(receipt.toolId
           ? {
               x402Tool: {
@@ -778,6 +838,7 @@ export async function executeUnifiedPayment(params: {
             network: receipt.network,
             ...(receipt.toolId ? { toolId: receipt.toolId } : {}),
             ...(receipt.memo ? { memo: receipt.memo } : {}),
+            ...(receipt.swap ? { swap: receipt.swap } : {}),
           }),
           ownerAddress,
         ],
@@ -830,6 +891,7 @@ export async function executeUnifiedPayment(params: {
           ? { fallbackReason: receipt.fallbackReason }
           : {}),
         ...(receipt.memo ? { memo: receipt.memo } : {}),
+        ...(receipt.swap ? { swap: receipt.swap } : {}),
       },
     };
   } catch (error) {

@@ -1,7 +1,39 @@
 export type PaymentRailId =
   | "x402-concordium"
   | "direct-transfer-concordium"
-  | "evm-erc20-base-sepolia";
+  | "evm-erc20-base-sepolia"
+  | "evm-swap-base-sepolia";
+
+export interface SwapQuotePayload {
+  quoteId: string;
+  ownerAddress: string;
+  routerAddress: string;
+  tokenIn: string;
+  tokenOut: string;
+  amountIn: string;
+  expectedAmountOut: string;
+  amountOutMin: string;
+  slippageBps: number;
+  poolFee: number;
+  deadline: number;
+  issuedAt: number;
+  expiresAt: number;
+  network: string;
+  currency: string;
+}
+
+export interface SwapExecutionParams {
+  quoteToken: string;
+  routerAddress: string;
+  tokenIn: string;
+  tokenOut: string;
+  amountIn: string;
+  amountOutMin: string;
+  slippageBps: number;
+  deadline: number;
+  poolFee?: number;
+  quoteId?: string;
+}
 
 export interface PaymentIntent {
   rail: PaymentRailId;
@@ -22,6 +54,8 @@ export interface PaymentIntent {
   amountMicroCcd?: string;
   amountMicroUsdc?: string;
   memo?: string;
+  // evm-swap-base-sepolia fields
+  swap?: SwapExecutionParams;
   // step-up HITL approval override
   requireApproval?: boolean;
 }
@@ -39,6 +73,7 @@ export interface PaymentQuote {
   toolName?: string;
   dataSource?: string;
   memo?: string;
+  swap?: SwapQuotePayload;
   adapterContext?: unknown;
 }
 
@@ -68,6 +103,7 @@ export interface SettlementReceipt {
   fallbackUsed?: boolean;
   fallbackReason?: string;
   memo?: string;
+  swap?: SwapQuotePayload;
 }
 
 export interface PaymentAdapterCapabilities {
@@ -80,6 +116,7 @@ export interface PaymentAdapterCapabilities {
   supportsMemo: boolean;
   supportsToolCatalog: boolean;
   requiresAllowlist: boolean;
+  supportsSwaps?: boolean;
 }
 
 export interface PaymentAdapter {

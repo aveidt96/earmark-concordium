@@ -66,7 +66,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "earmark_pay",
     description:
-      "Execute a policy-gated, idempotent payment through Earmark's fail-closed Neon firewall on 'x402-concordium', 'direct-transfer-concordium', or 'evm-erc20-base-sepolia'. Blocked requests halt pre-sign with isError=true and structured policy reason. Step-up human approvals return non-error status='PENDING_APPROVAL' with an approvalId to poll via earmark_list_approvals.",
+      "Execute a policy-gated, idempotent payment or swap through Earmark's fail-closed Neon firewall on 'x402-concordium', 'direct-transfer-concordium', 'evm-erc20-base-sepolia', or 'evm-swap-base-sepolia'. Blocked requests halt pre-sign with isError=true and structured policy reason. Step-up human approvals return non-error status='PENDING_APPROVAL' with an approvalId to poll via earmark_list_approvals.",
     inputSchema: {
       type: "object",
       required: ["rail", "requestId"],
@@ -77,6 +77,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
             "x402-concordium",
             "direct-transfer-concordium",
             "evm-erc20-base-sepolia",
+            "evm-swap-base-sepolia",
           ],
           description: "Target payment adapter rail.",
         },
@@ -137,11 +138,77 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description:
             "Positive integer microUSDC amount string with 6 decimals, e.g. '1000000' = 1.00 USDC (required for rail='evm-erc20-base-sepolia').",
         },
+        quoteToken: {
+          type: "string",
+          minLength: 1,
+          maxLength: 4096,
+          description:
+            "HMAC-signed short-lived quote token issued by POST /api/payments/swap/quote (required for rail='evm-swap-base-sepolia').",
+        },
+        quoteId: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description:
+            "Optional quoteId matching the signed swap quote (for rail='evm-swap-base-sepolia').",
+        },
+        routerAddress: {
+          type: "string",
+          minLength: 42,
+          maxLength: 42,
+          description:
+            "Bare EIP-55 checksummed Base Sepolia swap router address present in both the server allowlist and mandate approved_merchants (required for rail='evm-swap-base-sepolia').",
+        },
+        tokenIn: {
+          type: "string",
+          minLength: 42,
+          maxLength: 42,
+          description:
+            "Bare EIP-55 ERC-20 input token address (required for rail='evm-swap-base-sepolia').",
+        },
+        tokenOut: {
+          type: "string",
+          minLength: 42,
+          maxLength: 42,
+          description:
+            "Bare EIP-55 ERC-20 output token address (required for rail='evm-swap-base-sepolia').",
+        },
+        amountIn: {
+          type: "string",
+          pattern: "^[1-9][0-9]{0,17}$",
+          description:
+            "Positive integer input token amount in minor units matching the signed quote (required for rail='evm-swap-base-sepolia').",
+        },
+        amountOutMin: {
+          type: "string",
+          pattern: "^[1-9][0-9]{0,17}$",
+          description:
+            "Positive integer minimum output token amount matching the signed quote (required for rail='evm-swap-base-sepolia').",
+        },
+        slippageBps: {
+          type: "integer",
+          minimum: 1,
+          maximum: 10000,
+          description:
+            "Slippage tolerance in basis points (must not exceed server MAX_SWAP_SLIPPAGE_BPS; required for rail='evm-swap-base-sepolia').",
+        },
+        deadline: {
+          type: "integer",
+          minimum: 1,
+          description:
+            "Unix timestamp deadline in seconds matching the signed quote (required for rail='evm-swap-base-sepolia').",
+        },
+        poolFee: {
+          type: "integer",
+          enum: [100, 500, 3000, 10000],
+          description:
+            "Optional Uniswap V3 pool fee tier matching the signed quote (for rail='evm-swap-base-sepolia').",
+        },
         memo: {
           type: "string",
           maxLength: 256,
           description:
-            "Optional human-readable memo recorded in the audit trail (supported on 'direct-transfer-concordium' and 'evm-erc20-base-sepolia').",
+            "Optional human-readable memo recorded in the audit trail (supported on 'direct-transfer-concordium', 'evm-erc20-base-sepolia', and 'evm-swap-base-sepolia').",
         },
         decisionSummary: {
           type: "string",
@@ -158,7 +225,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: "string",
           format: "uuid",
           description:
-            "Optional active mandate UUID to target explicitly (e.g. selecting a USDC mandate for rail='evm-erc20-base-sepolia'). Defaults to the caller's active CCD mandate if omitted.",
+            "Optional active mandate UUID to target explicitly (e.g. selecting a USDC mandate for rail='evm-erc20-base-sepolia' or 'evm-swap-base-sepolia'). Defaults to the caller's active CCD mandate if omitted.",
         },
       },
       additionalProperties: false,

@@ -1,7 +1,8 @@
 export type DemoRailId =
   | "x402-concordium"
   | "direct-transfer-concordium"
-  | "evm-erc20-base-sepolia";
+  | "evm-erc20-base-sepolia"
+  | "evm-swap-base-sepolia";
 
 export type DemoCurrency = "USDC" | "CCD";
 
@@ -15,10 +16,47 @@ export const DEMO_CCD_RECIPIENT =
   "4N88F7PSsYCgw1NNUKFz1AVthSVeSgbrpfJQu9zhJkYC9wdMqU";
 export const DEMO_CCD_UNAPPROVED_RECIPIENT =
   "3unapprovedDemoRecipientForPolicyBlockTest00000001";
+export const DEMO_SWAP_ROUTER =
+  "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4";
+export const DEMO_SWAP_UNAPPROVED_ROUTER =
+  "0x2222222222222222222222222222222222222222";
+export const DEMO_BASE_SEPOLIA_USDC =
+  "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+export const DEMO_BASE_SEPOLIA_WETH =
+  "0x4200000000000000000000000000000000000006";
+export const DEMO_MAX_SWAP_SLIPPAGE_BPS = 100;
+export const DEMO_SWAP_QUOTE_TTL_MS = 120 * 1000;
 
 const ZERO_EVM_ADDRESS = "0x0000000000000000000000000000000000000000";
 const BARE_EVM_ADDRESS_REGEX = /^0x[0-9a-fA-F]{40}$/;
 const BARE_CONCORDIUM_ADDRESS_REGEX = /^[1-9A-HJ-NP-Za-km-z]{50}$/;
+
+export interface DemoSwapQuote {
+  quoteId: string;
+  quoteToken: string;
+  routerAddress: string;
+  tokenIn: string;
+  tokenOut: string;
+  amountIn: string;
+  expectedAmountOut: string;
+  amountOutMin: string;
+  slippageBps: number;
+  deadline: number;
+  expiresAt: number;
+  isSimulated: true;
+}
+
+export interface DemoSwapExecuteInput {
+  quoteToken: string;
+  routerAddress: string;
+  tokenIn: string;
+  tokenOut: string;
+  amountIn: string;
+  amountOutMin: string;
+  slippageBps: number;
+  deadline: number;
+  expiresAt?: number;
+}
 
 export const DEMO_X402_TOOL_PRICES_MICRO: Record<string, string> = {
   "market-pulse": "50000",
@@ -70,6 +108,7 @@ export interface DemoReceiptItem {
   destination: string;
   createdAt: string;
   isSimulated: true;
+  swap?: DemoSwapQuote;
 }
 
 export interface DemoExecuteResult {
@@ -89,6 +128,7 @@ export interface DemoExecuteResult {
   detail?: string;
   mandateCurrency?: string;
   railCurrency?: string;
+  swap?: DemoSwapQuote;
 }
 
 export interface DemoFirewallState {
@@ -108,6 +148,7 @@ export interface DemoExecuteInput {
   amountMinor?: string;
   memo?: string;
   requireApproval?: boolean;
+  swap?: DemoSwapExecuteInput;
 }
 
 export interface DemoMandateRotateInput {
@@ -140,7 +181,100 @@ export type DemoApprovalDecisionOutcome =
     };
 
 function railCurrency(rail: DemoRailId): DemoCurrency {
-  return rail === "evm-erc20-base-sepolia" ? "USDC" : "CCD";
+  return rail === "evm-erc20-base-sepolia" || rail === "evm-swap-base-sepolia"
+    ? "USDC"
+    : "CCD";
+}
+
+export function createDemoSwapQuote(
+  input: {
+    routerAddress?: string;
+    tokenIn?: string;
+    tokenOut?: string;
+    amountIn: string;
+    slippageBps?: number;
+    ttlMs?: number;
+  },
+  nowMs: number = Date.now(),
+):
+  | { ok: true; quote: DemoSwapQuote }
+  | { ok: false; httpStatus: 400 | 403; error: string; detail: string } {
+  const routerAddress = (input.routerAddress ?? DEMO_SWAP_ROUTER).trim();
+  const tokenIn = (input.tokenIn ?? DEMO_BASE_SEPOLIA_USDC).trim();
+  const tokenOut = (input.tokenOut ?? DEMO_BASE_SEPOLIA_WETH).trim();
+  const slippageBps = input.slippageBps ?? 50;
+
+  if (
+    !BARE_EVM_ADDRESS_REGEX.test(routerAddress) ||
+    routerAddress.toLowerCase() === ZERO_EVM_ADDRESS
+  ) {
+    return {
+      ok: false,
+      httpStatus: 400,
+      error: "INVALID_SWAP_ROUTER",
+      detail: "routerAddress must be a bare non-zero 0x EVM address.",
+    };
+  }
+  if (routerAddress.toLowerCase() !== DEMO_SWAP_ROUTER.toLowerCase()) {
+    return {
+      ok: false,
+      httpStatus: 403,
+      error: "UNAPPROVED_SWAP_ROUTER",
+      detail: `Simulated swap router ${routerAddress} is not allowlisted (allowed: ${DEMO_SWAP_ROUTER}).`,
+    };
+  }
+  if (!Number.isInteger(slippageBps) || slippageBps < 1) {
+    return {
+      ok: false,
+      httpStatus: 400,
+      error: "INVALID_SLIPPAGE_BPS",
+      detail: "slippageBps must be a positive integer.",
+    };
+  }
+  if (slippageBps > DEMO_MAX_SWAP_SLIPPAGE_BPS) {
+    return {
+      ok: false,
+      httpStatus: 403,
+      error: "SLIPPAGE_EXCEEDED",
+      detail: `Simulated slippage (${slippageBps} bps) exceeds demo ceiling (${DEMO_MAX_SWAP_SLIPPAGE_BPS} bps).`,
+    };
+  }
+  if (!/^[1-9]\d{0,17}$/.test(input.amountIn)) {
+    return {
+      ok: false,
+      httpStatus: 400,
+      error: "INVALID_AMOUNT_IN",
+      detail: "amountIn must be a positive integer in microUSDC.",
+    };
+  }
+
+  // Deterministic simulated rate: ~0.00033 WETH per 1.00 USDC (purely for browser demo).
+  const amountInBig = BigInt(input.amountIn);
+  const expectedAmountOut = amountInBig * 330_000_000n;
+  const amountOutMin =
+    (expectedAmountOut * BigInt(10_000 - slippageBps)) / 10_000n;
+  const quoteId = `sim_qid_${nowMs.toString(36)}`;
+  const ttlMs = input.ttlMs ?? DEMO_SWAP_QUOTE_TTL_MS;
+  const expiresAt = nowMs + ttlMs;
+  const deadline = Math.floor(expiresAt / 1000) + 180;
+
+  return {
+    ok: true,
+    quote: {
+      quoteId,
+      quoteToken: `sim_quote_${nowMs.toString(36)}_${amountInBig.toString(36)}`,
+      routerAddress,
+      tokenIn,
+      tokenOut,
+      amountIn: input.amountIn,
+      expectedAmountOut: expectedAmountOut.toString(),
+      amountOutMin: amountOutMin.toString(),
+      slippageBps,
+      deadline,
+      expiresAt,
+      isSimulated: true,
+    },
+  };
 }
 
 function expirePendingApprovals(
@@ -189,7 +323,7 @@ export function createDemoFirewallState(
         availableMinor: "10000000",
         perTransactionMinor: "10000000",
         expiresAt,
-        approvedMerchants: [DEMO_USDC_RECIPIENT],
+        approvedMerchants: [DEMO_USDC_RECIPIENT, DEMO_SWAP_ROUTER],
         createdAt,
         isSimulated: true,
         label: "SIM-DEMO",
@@ -492,6 +626,152 @@ export function simulateDemoExecute(
     }
     destination = recipient;
     amountMinor = input.amountMinor;
+  } else if (input.rail === "evm-swap-base-sepolia") {
+    const swap = input.swap;
+    if (!swap || !swap.quoteToken?.trim()) {
+      return {
+        state: currentState,
+        result: {
+          kind: "blocked",
+          httpStatus: 400,
+          rail: input.rail,
+          requestId,
+          replayed: false,
+          isSimulated: true,
+          policyVersion: DEMO_POLICY_VERSION,
+          error: "MISSING_SWAP_QUOTE",
+          detail: "Simulated swap requires a signed demo quoteToken and swap parameters.",
+        },
+      };
+    }
+    const router = swap.routerAddress.trim();
+    if (
+      router.toLowerCase().startsWith("eip155:") ||
+      !BARE_EVM_ADDRESS_REGEX.test(router) ||
+      router.toLowerCase() === ZERO_EVM_ADDRESS
+    ) {
+      return {
+        state: currentState,
+        result: {
+          kind: "blocked",
+          httpStatus: 400,
+          rail: input.rail,
+          requestId,
+          replayed: false,
+          isSimulated: true,
+          policyVersion: DEMO_POLICY_VERSION,
+          error: "INVALID_SWAP_ROUTER",
+          detail: "Swap router must be a bare non-zero 0x EVM address.",
+        },
+      };
+    }
+    if (!Number.isInteger(swap.slippageBps) || swap.slippageBps < 1) {
+      return {
+        state: currentState,
+        result: {
+          kind: "blocked",
+          httpStatus: 400,
+          rail: input.rail,
+          requestId,
+          replayed: false,
+          isSimulated: true,
+          policyVersion: DEMO_POLICY_VERSION,
+          error: "INVALID_SLIPPAGE_BPS",
+          detail: "slippageBps must be a positive integer.",
+        },
+      };
+    }
+    if (swap.slippageBps > DEMO_MAX_SWAP_SLIPPAGE_BPS) {
+      return {
+        state: currentState,
+        result: {
+          kind: "blocked",
+          httpStatus: 403,
+          rail: input.rail,
+          requestId,
+          replayed: false,
+          isSimulated: true,
+          policyVersion: DEMO_POLICY_VERSION,
+          error: "SLIPPAGE_EXCEEDED",
+          detail: `Simulated slippage (${swap.slippageBps} bps) exceeds demo ceiling (${DEMO_MAX_SWAP_SLIPPAGE_BPS} bps).`,
+        },
+      };
+    }
+    const routerAllowlisted =
+      router.toLowerCase() === DEMO_SWAP_ROUTER.toLowerCase() &&
+      mandate.approvedMerchants.some(
+        (allowed) => allowed.toLowerCase() === router.toLowerCase(),
+      );
+    if (!routerAllowlisted) {
+      return {
+        state: currentState,
+        result: {
+          kind: "blocked",
+          httpStatus: 403,
+          rail: input.rail,
+          requestId,
+          replayed: false,
+          isSimulated: true,
+          policyVersion: DEMO_POLICY_VERSION,
+          error: "UNAPPROVED_SWAP_ROUTER",
+          detail: `Simulated swap router ${router} is not in the allowlist.`,
+        },
+      };
+    }
+    if (!swap.quoteToken.startsWith("sim_quote_")) {
+      return {
+        state: currentState,
+        result: {
+          kind: "blocked",
+          httpStatus: 403,
+          rail: input.rail,
+          requestId,
+          replayed: false,
+          isSimulated: true,
+          policyVersion: DEMO_POLICY_VERSION,
+          error: "INVALID_SWAP_QUOTE",
+          detail: "Simulated swap quoteToken failed verification.",
+        },
+      };
+    }
+    const nowSec = Math.floor(nowMs / 1000);
+    if (
+      (swap.expiresAt !== undefined && swap.expiresAt <= nowMs) ||
+      swap.deadline <= nowSec
+    ) {
+      return {
+        state: currentState,
+        result: {
+          kind: "blocked",
+          httpStatus: 403,
+          rail: input.rail,
+          requestId,
+          replayed: false,
+          isSimulated: true,
+          policyVersion: DEMO_POLICY_VERSION,
+          error: "SWAP_QUOTE_EXPIRED",
+          detail: "Simulated swap quote or deadline expired before execution.",
+        },
+      };
+    }
+    if (!/^[1-9]\d{0,17}$/.test(swap.amountIn)) {
+      return {
+        state: currentState,
+        result: {
+          kind: "blocked",
+          httpStatus: 400,
+          rail: input.rail,
+          requestId,
+          replayed: false,
+          isSimulated: true,
+          policyVersion: DEMO_POLICY_VERSION,
+          error: "INVALID_AMOUNT_IN",
+          detail: "amountIn must be a positive integer in microUSDC.",
+        },
+      };
+    }
+    destination = router;
+    amountMinor = swap.amountIn;
   } else {
     const recipient = (input.recipientAddress ?? "").trim();
     if (
@@ -636,6 +916,23 @@ export function simulateDemoExecute(
       ? { ...m, consumedMinor: nextConsumed, availableMinor: nextAvailable }
       : m,
   );
+  const swapRecord: DemoSwapQuote | undefined =
+    input.rail === "evm-swap-base-sepolia" && input.swap
+      ? {
+          quoteId: `sim_qid_${nextSeq}`,
+          quoteToken: input.swap.quoteToken,
+          routerAddress: destination,
+          tokenIn: input.swap.tokenIn,
+          tokenOut: input.swap.tokenOut,
+          amountIn: input.swap.amountIn,
+          expectedAmountOut: input.swap.amountOutMin,
+          amountOutMin: input.swap.amountOutMin,
+          slippageBps: input.swap.slippageBps,
+          deadline: input.swap.deadline,
+          expiresAt: input.swap.expiresAt ?? nowMs + DEMO_SWAP_QUOTE_TTL_MS,
+          isSimulated: true,
+        }
+      : undefined;
   const newReceipt: DemoReceiptItem = {
     id: simTxId,
     requestId,
@@ -646,6 +943,7 @@ export function simulateDemoExecute(
     destination,
     createdAt: nowIso,
     isSimulated: true,
+    ...(swapRecord ? { swap: swapRecord } : {}),
   };
   const result: DemoExecuteResult = {
     kind: "settled",
@@ -658,6 +956,7 @@ export function simulateDemoExecute(
     txHash: simTxId,
     amountMinor,
     asset: targetCurrency,
+    ...(swapRecord ? { swap: swapRecord } : {}),
   };
 
   return {

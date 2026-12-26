@@ -249,7 +249,16 @@ export const evmErc20BaseSepoliaAdapter: PaymentAdapter = {
       args: [recipient, amount],
     });
 
-    await publicClient.waitForTransactionReceipt({ hash: txHash });
+    const receipt = await publicClient.waitForTransactionReceipt({
+      hash: txHash,
+    });
+    if (receipt.status !== "success") {
+      throw new PaymentAdapterError(
+        "ERC20_TRANSFER_REVERTED",
+        502,
+        `ERC-20 transfer reverted on Base Sepolia (tx: ${txHash}, status: ${receipt.status}).`,
+      );
+    }
 
     return {
       rail: "evm-erc20-base-sepolia",

@@ -9,7 +9,10 @@ import {
 } from "../../../../lib/concordium";
 import { isJudgeSandbox } from "../../../../lib/concordium-session";
 import { POLICY_VERSION } from "../../../../lib/concordium-settle-engine";
-import { resolveOperatorOwnerAddress } from "../../../../lib/payment-adapters/approvals";
+import {
+  resolveOperatorOwnerAddress,
+  resolveOperatorSessionClaims,
+} from "../../../../lib/payment-adapters/approvals";
 import { validateBareConcordiumAddress } from "../../../../lib/payment-adapters/direct-transfer-concordium";
 import { validateEvmRecipientAddress } from "../../../../lib/payment-adapters/evm-erc20-base-sepolia";
 import { resolveMandateCurrency } from "../../../../lib/payment-adapters/executor";
@@ -212,13 +215,27 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const ownerAddress = await resolveOperatorOwnerAddress(request);
-  if (!ownerAddress) {
+  const session = await resolveOperatorSessionClaims(request);
+  if (!session) {
     return Response.json(
       { error: "UNAUTHORIZED", policyVersion: POLICY_VERSION },
       { status: 401, headers: { "Cache-Control": "no-store" } },
     );
   }
+
+  if (session.scope === "mcp-agent") {
+    return Response.json(
+      {
+        error: "MCP_TOKEN_CANNOT_MUTATE_MANDATE",
+        detail:
+          "Scoped mcp-agent tokens cannot create or rotate mandates. Sign in as a human operator.",
+        policyVersion: POLICY_VERSION,
+      },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const ownerAddress = session.ownerAddress;
 
   if (
     isJudgeSandbox(ownerAddress) &&

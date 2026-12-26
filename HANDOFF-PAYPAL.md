@@ -10844,3 +10844,25 @@ Checks and limitations:
 - Static declaration usage check confirmed zero unused variables/helpers in `web/src/components/v2-operator-panels.tsx`.
 - Verified zero occurrences of `EU AI Act Art. 14` in both files, zero `microCCD`/`microUSDC` strings in `web/src/components/v2-operator-panels.tsx`, and zero diff under `web/src/app/api/`, `web/src/lib/`, and `database/`.
 - `node_modules` is not installed in this VM; full TypeScript + Next.js build verified via Vercel Preview on `fix/v2.1-declutter-preview`.
+
+### 2026-12-26 — v2.2 PR 1: Swap Adapter, Signed Quotes, Transfer Receipt Check & `mcp-agent` Mandate Guard (`feat/v2.2-transfers-swaps`)
+
+Request: Execute v2.2 PR 1 (Policy, API, MCP & Demo Simulator; zero UI or database changes) on `feat/v2.2-transfers-swaps` off `main` (`ea7d5748f59841962229d2a7b68e6ab1a84d4486`). Do not touch `main`, tags `v2.0.1` / `v2.1.0`, `backup/*` branches, `database/`, or `web/src/components/`.
+
+Changes:
+- `web/src/lib/payment-adapters/evm-erc20-base-sepolia.ts`: asserted `receipt.status === "success"` after `waitForTransactionReceipt` (throws `502 ERC20_TRANSFER_REVERTED` on revert so Neon is never debited).
+- `web/src/lib/payment-adapters/types.ts`: added `"evm-swap-base-sepolia"` to `PaymentRailId`, added `SwapQuotePayload` and `SwapExecutionParams`, and added optional `swap` / `supportsSwaps` fields on `PaymentIntent`, `PaymentQuote`, `SettlementReceipt`, and `PaymentAdapterCapabilities`.
+- `web/src/lib/payment-adapters/evm-swap-base-sepolia.ts` (new): implemented Base Sepolia Uniswap V3 (`SwapRouter02` + `QuoterV2`) swap adapter with strict EIP-55 validation (`routerAddress`, `tokenIn`, `tokenOut`), server-side router allowlist (`EVM_SWAP_APPROVED_ROUTERS`, fail-closed `503 SWAP_ROUTER_NOT_CONFIGURED`), on-chain quote lookup (`EVM_SWAP_QUOTER_ADDRESS`, fail-closed `503 SWAP_QUOTER_NOT_CONFIGURED`), HMAC-SHA256 signed short-lived quote tokens (`INVALID_SWAP_QUOTE`, `SWAP_QUOTE_EXPIRED`), max slippage ceiling (`MAX_SWAP_SLIPPAGE_BPS`, default `100` bps; `403 SLIPPAGE_EXCEEDED`), exact-amount ERC-20 `approve`, `multicall(deadline, [exactInputSingle])`, and `receipt.status === "success"` checks on both approve and swap receipts.
+- `web/src/lib/payment-adapters/registry.ts`: registered `evm-swap-base-sepolia` and exposed non-secret swap configuration metadata (`routerConfigured`, `quoterConfigured`, `approvedRouters`, `maxSlippageBps`, `quoteTtlSeconds`, `supportedTokens`) in `listEnrichedPaymentRails()`.
+- `web/src/lib/payment-adapters/executor.ts`: added `evmSwapBaseSepoliaExecuteSchema`, wired `evm-swap-base-sepolia` intent construction, enforced strict `approved_merchants` allowlisting on `routerAddress` alongside server allowlist, preserved `CURRENCY_MISMATCH` and Step-Up `202 PENDING_APPROVAL` gates, and persisted `swap` metadata into `attempts.record`, `audit`, idempotent replays, and settlement responses.
+- `web/src/app/api/payments/swap/quote/route.ts` (new): added authenticated `POST` endpoint returning short-lived HMAC-signed swap quotes from Base Sepolia `QuoterV2`.
+- `web/src/app/api/payments/mandates/route.ts`: switched `POST` auth to `resolveOperatorSessionClaims` and rejected `session.scope === "mcp-agent"` with `403 MCP_TOKEN_CANNOT_MUTATE_MANDATE`.
+- `web/src/lib/mcp/tools.ts`: extended `earmark_pay` with `"evm-swap-base-sepolia"` and swap quote parameters.
+- `web/src/lib/demo-firewall-simulator.ts`: added `"evm-swap-base-sepolia"`, `createDemoSwapQuote()`, canonical demo router in the USDC demo mandate allowlist, and simulated `200` / `202` / `403` outcomes (`UNAPPROVED_SWAP_ROUTER`, `SLIPPAGE_EXCEEDED`, `SWAP_QUOTE_EXPIRED`, `INVALID_SWAP_QUOTE`, `CURRENCY_MISMATCH`).
+- `HANDOFF-PAYPAL.md`: appended this dated entry.
+
+Checks and limitations:
+- Node 22 `stripTypeScriptTypes` passed on all 9 added/modified `.ts` files.
+- 8/8 inline unit assertions passed against `demo-firewall-simulator.ts` (allowed swap `200`, idempotent replay, `UNAPPROVED_SWAP_ROUTER` `403`, `SLIPPAGE_EXCEEDED` `403`, `SWAP_QUOTE_EXPIRED` `403`, `INVALID_SWAP_QUOTE` `403`, Step-Up `202`, `CURRENCY_MISMATCH` `403`).
+- Verified zero diff under `database/` and `web/src/components/`.
+- Note: `node_modules` is not installed in this VM; full TypeScript + Next.js compilation should be verified via Vercel Preview on `feat/v2.2-transfers-swaps`. Live Base Sepolia swaps remain fail-closed (`503`) until `EVM_SWAP_APPROVED_ROUTERS` and `EVM_SWAP_QUOTER_ADDRESS` are configured.
